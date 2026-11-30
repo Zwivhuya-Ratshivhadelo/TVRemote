@@ -468,50 +468,23 @@ object Weather {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Skeem Saam every day at 19:30
+// Start-up
 // ---------------------------------------------------------------------------------------------
 
-object Skeem {
-    const val URL = "https://sabc-plus.com/show/229734/Skeem-Saam"
-
-    fun open(ctx: Context) {
-        val sabc = Apps.findByName(ctx, "SABC")
-        if (sabc != null && Apps.openUrl(ctx, URL, sabc)) return
-        if (sabc != null) Apps.launchIntent(ctx, sabc)?.let { try { ctx.startActivity(it); return } catch (e: Exception) { } }
-        Apps.openUrl(ctx, URL)
-    }
-
-    fun schedule(ctx: Context) {
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-        val next = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 19); set(Calendar.MINUTE, 30); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis() + 1000) add(Calendar.DAY_OF_YEAR, 1)
-        }.timeInMillis
-        val pi = android.app.PendingIntent.getBroadcast(
-            ctx, 1930, Intent(ctx, SkeemReceiver::class.java),
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-        )
-        val exactOk = android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
-        if (exactOk) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, next, pi)
-        else am.setWindow(android.app.AlarmManager.RTC_WAKEUP, next, 60_000L, pi)
-    }
+/** Switches off the old 19:30 Skeem Saam alarm, in case one is still set from before. */
+fun cancelOldSkeemAlarm(ctx: Context) {
+    val am = ctx.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+    val pi = android.app.PendingIntent.getBroadcast(ctx, 1930, Intent(ctx, SkeemReceiver::class.java),
+        android.app.PendingIntent.FLAG_NO_CREATE or android.app.PendingIntent.FLAG_IMMUTABLE) ?: return
+    am.cancel(pi); pi.cancel()
 }
 
+/** At start-up: Google's home comes up first, so open ours on top of it. (Named from when it also ran Skeem Saam.) */
 class SkeemReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            Skeem.schedule(ctx)
-            // Google's home comes up first at start-up; open ours on top of it.
-            try { ctx.startActivity(Intent(ctx, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            catch (e: Exception) { Log.w(TAG, "Home screen not opened at start-up", e) }
-            return
-        }
-        Skeem.schedule(ctx) // tomorrow
-        val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        if (!pm.isInteractive) return // the TV is off: Android does not let apps switch it on
-        try {
-            ctx.startActivity(Intent(ctx, SkeemActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-        } catch (e: Exception) { Log.w(TAG, "Skeem Saam card not shown", e) }
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        try { ctx.startActivity(Intent(ctx, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (e: Exception) { Log.w(TAG, "Home screen not opened at start-up", e) }
     }
 }
 

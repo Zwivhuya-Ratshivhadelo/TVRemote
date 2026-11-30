@@ -17,10 +17,8 @@
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA" />
 
-    <!-- Skeem Saam at 19:30: wake at the right time, show over other apps, keep the alarm after a restart. -->
+    <!-- Opens the home screen at start-up, and shows over other apps (updates, the remote's helpers). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Updates itself from the builds GitHub makes. -->
@@ -102,14 +100,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".SkeemActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:screenOrientation="landscape"
-            android:taskAffinity="com.livingroom.home.skeem"
-            android:theme="@style/Theme.Skeem" />
 
         <receiver
             android:name=".SkeemReceiver"

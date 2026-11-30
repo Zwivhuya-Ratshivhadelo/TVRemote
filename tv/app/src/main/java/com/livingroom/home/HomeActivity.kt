@@ -134,7 +134,7 @@ class HomeActivity : Activity() {
         if (cachedWeather != null) showWeather(cachedWeather) else sky.kind = "clear"
         youtubePicks = Feeds.youtubeCached(this)
         watchConnectivity()
-        Skeem.schedule(this)
+        cancelOldSkeemAlarm(this)
         setZone(Zone.DOCK)
     }
 
