@@ -126,6 +126,52 @@ class RemoteLink(private val svc: HomeKeyService) {
         override fun onReceive(c: Context, i: Intent) { diag("wifi state ${i.getIntExtra(WifiManager.EXTRA_WIFI_STATE, -1)}") }
     }
 
+    /** What the TV maker built in: MediaTek / Skyworth libraries, their power and network controls, and their settings screens. */
+    private fun vendorScan(): JSONObject {
+        val v = JSONObject()
+        val pm = svc.packageManager
+        v.put("libs", JSONArray((pm.systemSharedLibraryNames ?: emptyArray()).toList()))
+        val jars = JSONArray()
+        for (d in listOf("/system/framework", "/system_ext/framework", "/vendor/framework", "/product/framework", "/odm/framework"))
+            java.io.File(d).listFiles()?.filter { Regex("(?i)mtk|mediatek|twoworlds|sky|tv|mstar").containsMatchIn(it.name) && it.name.endsWith(".jar") }?.forEach { jars.put(it.path) }
+        v.put("jars", jars)
+        val key = Regex("(?i)picture|backlight|power|standby|str\\b|wol|wowl|wake|network|sleep|suspend|quick|instant|blank|screen_?off|panel")
+        // Settings screens of the TV maker's apps that sound like power / picture-off controls.
+        val acts = JSONArray()
+        try {
+            @Suppress("DEPRECATION")
+            for (pi in pm.getInstalledPackages(android.content.pm.PackageManager.GET_ACTIVITIES or android.content.pm.PackageManager.GET_SERVICES or android.content.pm.PackageManager.GET_RECEIVERS)) {
+                if (!Regex("(?i)sky|mediatek|mtk|tv\\.settings|tvsettings|android\\.tv").containsMatchIn(pi.packageName)) continue
+                (pi.activities.orEmpty() + pi.services.orEmpty() + pi.receivers.orEmpty()).forEach { c -> if (key.containsMatchIn(c.name)) acts.put(c.name + (if (c.exported) " +" else "")) }
+            }
+        } catch (e: Throwable) { acts.put(e.toString()) }
+        v.put("components", acts)
+        // MediaTek's TV interface: its config names about power, picture, network, and what they're set to now.
+        val mtk = JSONObject()
+        for (j in (0 until jars.length()).map { jars.getString(it) } + listOf("")) {
+            try {
+                val cl = if (j.isEmpty()) javaClass.classLoader!! else dalvik.system.PathClassLoader(j, javaClass.classLoader)
+                val type = Class.forName("com.mediatek.twoworlds.tv.model.MtkTvConfigTypeBase", true, cl)
+                val cfg = Class.forName("com.mediatek.twoworlds.tv.MtkTvConfig", true, cl)
+                val inst = cfg.getMethod("getInstance").invoke(null)
+                val get = cfg.methods.firstOrNull { it.name == "getConfigValue" && it.parameterTypes.size == 1 && it.parameterTypes[0] == String::class.java }
+                for (sub in listOf("com.mediatek.twoworlds.tv.model.MtkTvConfigType", "com.mediatek.twoworlds.tv.model.MtkTvConfigTypeBase")) {
+                    val c = try { Class.forName(sub, true, cl) } catch (e: Throwable) { continue }
+                    for (f in c.fields) {
+                        if (f.type != String::class.java || !key.containsMatchIn(f.name)) continue
+                        val name = f.get(null) as String
+                        val value = try { get?.invoke(inst, name)?.toString() } catch (e: Throwable) { "err" }
+                        mtk.put(f.name, "$name=$value")
+                    }
+                }
+                mtk.put("_from", j.ifEmpty { "app" }); type.name
+                break
+            } catch (e: Throwable) { mtk.put("_err_" + j.substringAfterLast('/'), e.toString().take(120)) }
+        }
+        v.put("mtk", mtk)
+        return v
+    }
+
     /** The diary, plus every setting and system property that could keep the TV on the internet while off. */
     private fun publishDiag() {
         val s = seal ?: return
@@ -149,6 +195,7 @@ class RemoteLink(private val svc: HomeKeyService) {
             }
             o.put("props", props)
         } catch (e: Exception) { o.put("props", e.toString()) }
+        try { o.put("vendor", vendorScan()) } catch (e: Throwable) { o.put("vendor", e.toString()) }
         try {
             val dim = svc.getSystemService(Context.POWER_SERVICE) as PowerManager
             o.put("ignoringBattery", dim.isIgnoringBatteryOptimizations(svc.packageName))
