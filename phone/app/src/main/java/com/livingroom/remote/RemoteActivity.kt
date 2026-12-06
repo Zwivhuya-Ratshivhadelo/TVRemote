@@ -52,6 +52,8 @@ class RemoteActivity : Activity(), SensorEventListener {
     private lateinit var pad: ImageView
     private lateinit var padView: FrameLayout
     private var padOn = false
+    private lateinit var sleep: SleepEyes
+    private lateinit var off: View
     private lateinit var tvKeys: EditText
     private lateinit var micBtn: View
     private var rec: android.speech.SpeechRecognizer? = null
@@ -185,6 +187,19 @@ class RemoteActivity : Activity(), SensorEventListener {
         root.place(s, volBar, 368f, 400f, 44f, 200f)
         volNum = text(s, 13f, bold = true).apply { alpha = 0f }
         root.place(s, volNum, 368f, 518f, 50f, 20f)
+        // Over everything: the TV asleep (tap to wake it), or the TV off.
+        sleep = SleepEyes(this).apply { visibility = View.GONE; isClickable = true
+            setOnClickListener { Hub.send("wake") } }
+        root.addView(sleep, FrameLayout.LayoutParams(-1, -1))
+        off = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
+            setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true
+            addView(ImageView(this@RemoteActivity).apply { setImageResource(R.drawable.ic_power); setColorFilter(Color.rgb(107, 111, 124)) },
+                android.widget.LinearLayout.LayoutParams(s.px(34), s.px(34)))
+            addView(android.widget.TextView(this@RemoteActivity).apply { text = "TV is off"; textSize = 14f; setTextColor(Color.rgb(107, 111, 124))
+                setPadding(0, s.px(10), 0, 0) })
+        }
+        root.addView(off, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun buildPlay() {
@@ -376,6 +391,7 @@ class RemoteActivity : Activity(), SensorEventListener {
             if (st?.temp != null && !st.wx.isNullOrBlank()) append(" · ${st.temp}° ${st.wx!!.uppercase()}")
         }
         buildBubbles()
+        sleepOrOff()
 
         if (st?.app != lastApp) { lastApp = st?.app; forceApps = false }
         keyboardFollowsTv(st?.kbd == true, st?.kbdText ?: "")
@@ -536,6 +552,20 @@ class RemoteActivity : Activity(), SensorEventListener {
         }
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    /** Asleep: the slumbering eyes. Off (gone from the relay for a moment, not just connecting): "TV is off". */
+    private fun sleepOrOff() {
+        fade(sleep, Hub.tvOnline && Hub.state?.asleep == true)
+        if (Hub.linked && !Hub.tvOnline) { if (off.visibility != View.VISIBLE) { main.removeCallbacks(offCheck); main.postDelayed(offCheck, 1500) } }
+        else { main.removeCallbacks(offCheck); fade(off, false) }
+    }
+    private val offCheck = Runnable { if (Hub.linked && !Hub.tvOnline) fade(off, true) }
+    private fun fade(v: View, on: Boolean) {
+        if (on == (v.visibility == View.VISIBLE && v.tag != "hiding")) return
+        v.animate().cancel()
+        if (on) { v.tag = null; v.alpha = 0f; v.visibility = View.VISIBLE; v.animate().alpha(1f).setDuration(400).start() }
+        else { v.tag = "hiding"; v.animate().alpha(0f).setDuration(300).withEndAction { v.visibility = View.GONE; v.tag = null }.start() }
+    }
 
     // ------------------------------------------------------------------------------- lifecycle
 

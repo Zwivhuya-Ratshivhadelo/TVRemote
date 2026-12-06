@@ -20,6 +20,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.net.wifi.WifiManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
@@ -60,6 +62,44 @@ class RemoteLink(private val svc: HomeKeyService) {
 
     private fun t(s: String) = "${seal!!.base}/$s"
 
+    // ------------------------------------------------------------------------------- sleep and wake
+
+    private val power = svc.getSystemService(Context.POWER_SERVICE) as PowerManager
+    /** While the TV sleeps: keeps the link to the phone up, so the phone can see it's asleep and wake it. */
+    private val awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lrh:link").apply { setReferenceCounted(false) }
+    @Suppress("DEPRECATION")
+    private val wifiKeep = try { (svc.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lrh:link").apply { setReferenceCounted(false) } } catch (e: Exception) { null }
+
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Intent.ACTION_SCREEN_OFF) {
+                try { awake.acquire() } catch (e: Exception) { }
+                try { wifiKeep?.acquire() } catch (e: Exception) { }
+            } else {
+                try { if (awake.isHeld) awake.release() } catch (e: Exception) { }
+                try { if (wifiKeep?.isHeld == true) wifiKeep.release() } catch (e: Exception) { }
+            }
+            publishState()
+        }
+    }
+
+    /** Power on the phone: the eyes doze off on the TV, then it sleeps. Pressed while asleep: wakes it. */
+    private fun powerKey() {
+        if (!power.isInteractive) { wake(); return }
+        try { svc.startActivity(Intent(svc, SleepActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (e: Exception) { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wake() {
+        if (power.isInteractive) { publishState(); return }
+        try {
+            power.newWakeLock(PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "lrh:wake")
+                .acquire(5000)
+        } catch (e: Exception) { Log.w("RemoteLink", "wake", e) }
+    }
+
     fun start() {
         val s = seal ?: return
         mqtt = Mqtt("lrh-tv-" + java.util.UUID.randomUUID().toString().take(8),
@@ -76,6 +116,10 @@ class RemoteLink(private val svc: HomeKeyService) {
         tvset.start()
         watchMedia()
         try {
+            svc.registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) })
+            if (!power.isInteractive) { awake.acquire(); wifiKeep?.acquire() }
+        } catch (e: Exception) { }
+        try {
             svc.registerReceiver(volume, IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction(HOME_LIST_CHANGED) })
         } catch (e: Exception) { }
     }
@@ -84,6 +128,8 @@ class RemoteLink(private val svc: HomeKeyService) {
         store.stop()
         tvset.stop()
         try { svc.unregisterReceiver(volume) } catch (e: Exception) { }
+        try { svc.unregisterReceiver(screen) } catch (e: Exception) { }
+        try { if (awake.isHeld) awake.release(); if (wifiKeep?.isHeld == true) wifiKeep.release() } catch (e: Exception) { }
         mqtt?.publish(t("on"), "0".toByteArray(), retain = true)
         mqtt?.stop()
     }
@@ -230,6 +276,7 @@ class RemoteLink(private val svc: HomeKeyService) {
         o.put("v", Updater.versionOf(svc)).put("upd", Updater.last).put("dpad", HomeKeyService.lastDpad)
         if (kbd) o.put("kbd", JSONObject().put("on", true).put("text", kbdText))
         o.put("kbdSeen", kbdSeen)
+        if (!power.isInteractive) o.put("asleep", true)
         scr?.let { o.put("scr", it) }
         if (sel.isNotEmpty()) o.put("sel", sel)
         app?.let { a ->
@@ -380,6 +427,7 @@ class RemoteLink(private val svc: HomeKeyService) {
             "store_search" -> store.search(o.optString("q"))
             "install" -> store.install(o.optString("id"))
             "state_get" -> publishState()
+            "wake" -> wake()
         }
     }
 
@@ -393,7 +441,7 @@ class RemoteLink(private val svc: HomeKeyService) {
             "home" -> svc.openHome(force = true)
             "up", "down", "left", "right", "ok" -> svc.dpad(k)
             "back" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            "power" -> svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+            "power" -> powerKey()
             "mute" -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
             "vol_up" -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
             "vol_down" -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
