@@ -195,9 +195,9 @@ class RemoteActivity : Activity(), SensorEventListener {
             orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
             setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true
             addView(ImageView(this@RemoteActivity).apply { setImageResource(R.drawable.ic_power); setColorFilter(Color.rgb(107, 111, 124)) },
-                android.widget.LinearLayout.LayoutParams(s.px(34), s.px(34)))
-            addView(android.widget.TextView(this@RemoteActivity).apply { text = "TV is off"; textSize = 14f; setTextColor(Color.rgb(107, 111, 124))
-                setPadding(0, s.px(10), 0, 0) })
+                android.widget.LinearLayout.LayoutParams(s.px(64), s.px(64)))
+            addView(android.widget.TextView(this@RemoteActivity).apply { text = "TV is off"; textSize = 17f; setTextColor(Color.rgb(107, 111, 124))
+                gravity = android.view.Gravity.CENTER; setPadding(0, s.px(14), 0, 0) }, android.widget.LinearLayout.LayoutParams(-2, -2))
         }
         root.addView(off, FrameLayout.LayoutParams(-1, -1))
     }
