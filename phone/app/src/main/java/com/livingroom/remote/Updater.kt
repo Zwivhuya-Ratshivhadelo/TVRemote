@@ -26,9 +26,12 @@ class Updater(private val ctx: Context, private val which: String) {
 
     /** The newest build GitHub has made of this app, or null if it can't be reached. */
     private fun latest(): Int? = try {
-        val v = JSONObject(String(get("version.json?t=" + System.currentTimeMillis() / 60000)))
+        val v = JSONObject(String(get("version.json?t=" + System.currentTimeMillis())))
         v.optInt(which).takeIf { it > 0 }
     } catch (e: Exception) { Log.w(TAG, "update check failed", e); null }
+
+    /** The newest builds GitHub has right now: tv and phone (null if it can't be reached). Call off the main thread. */
+    fun newest(): JSONObject? = try { JSONObject(String(get("version.json?t=" + System.currentTimeMillis()))) } catch (e: Exception) { null }
 
     fun installed(): Long = try {
         val p = ctx.packageManager.getPackageInfo(ctx.packageName, 0)

@@ -67,32 +67,19 @@ class SettingsActivity : Activity() {
                 else startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", p)) }
             root.place(s, row, 195f, 178f + k * 76f, 342f, 76f)
         }
-        // Check for updates: the phone and the TV look for new builds right now.
+        // Updates: both versions, and Update for each.
         val up = FrameLayout(this)
         up.addView(ImageView(this).apply { setImageResource(R.drawable.ic_update) },
             FrameLayout.LayoutParams(s.px(26), s.px(26), Gravity.START or Gravity.CENTER_VERTICAL))
-        up.addView(text(s, 20f).apply { text = "Check for updates"; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        up.addView(text(s, 20f).apply { text = "Updates"; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL }, FrameLayout.LayoutParams(-1, -1).apply { leftMargin = s.px(46) })
-        val slot = FrameLayout(this)
-        up.addView(slot, FrameLayout.LayoutParams(s.px(44), s.px(24), Gravity.END or Gravity.CENTER_VERTICAL))
+        up.addView(ImageView(this).apply { setImageResource(R.drawable.ic_chevron) },
+            FrameLayout.LayoutParams(s.px(20), s.px(20), Gravity.END or Gravity.CENTER_VERTICAL))
         up.addView(View(this).apply { setBackgroundColor(Color.argb(20, 255, 255, 255)) }, FrameLayout.LayoutParams(-1, maxOf(1, s.px(1)), Gravity.BOTTOM))
-        up.setOnClickListener { tap(it)
-            if (checking) return@setOnClickListener
-            checking = true
-            slot.removeAllViews(); slot.addView(Loader(this), FrameLayout.LayoutParams(-1, -1))
-            Hub.send("update_now")
-            updater.check { f -> runOnUiThread { updater.install(f) } }
-            slot.postDelayed({
-                checking = false; slot.removeAllViews()
-                val phoneOk = Updater.last.startsWith("up to date")
-                val tvOk = Hub.state?.tvUpd?.startsWith("up to date") == true
-                if (phoneOk && tvOk) slot.addView(tick(), FrameLayout.LayoutParams(s.px(20), s.px(20), Gravity.END or Gravity.CENTER_VERTICAL))
-            }, 9000)
-        }
+        up.setOnClickListener { tap(it); startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "updates")) }
         root.place(s, up, 195f, 178f + items.size * 76f, 342f, 76f)
     }
 
-    private var checking = false
     private val updater by lazy { Updater(applicationContext, "phone").also { it.start() } }
 
     // ------------------------------------------------------------------------------- Picture / Wi-Fi / Bluetooth
@@ -101,13 +88,13 @@ class SettingsActivity : Activity() {
         val back = ImageView(this).apply { setImageResource(R.drawable.ic_back); setPadding(s.px(8), s.px(8), s.px(8), s.px(8))
             setOnClickListener { tap(it); finish() } }
         root.place(s, back, 36f, 66f, 40f, 40f)
-        val name = when (page) { "picture" -> "Picture"; "wifi" -> "Wi-Fi"; else -> "Bluetooth" }
+        val name = when (page) { "picture" -> "Picture"; "wifi" -> "Wi-Fi"; "updates" -> "Updates"; else -> "Bluetooth" }
         val title = text(s, 28f, bold = true).apply { text = name; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
         root.place(s, title, 62f + 130f, 66f, 260f, 40f)
         // Scan: the TV looks again for networks or devices around it.
         val scan = text(s, 17f, bold = true).apply { text = "Scan"; gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setOnClickListener { tap(it); Hub.send("tvset_get", "page" to (page ?: "")) } }
-        root.place(s, scan, 366f - 40f, 66f, 80f, 40f)
+        if (page != "updates") root.place(s, scan, 366f - 40f, 66f, 80f, 40f)
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((s.offX + s.px(12f)).toInt(), s.px(16), (s.offX + s.px(12f)).toInt(), s.px(40)) }
         scroll.addView(list)
@@ -119,6 +106,7 @@ class SettingsActivity : Activity() {
 
     private fun fill() {
         list.removeAllViews()
+        if (page == "updates") { updates(); return }
         val t = Hub.tvSet
         val part = when (page) { "picture" -> t?.optJSONObject("picture"); "wifi" -> t?.optJSONObject("wifi"); else -> t?.optJSONObject("bt") }
         if (part == null) { list.addView(Loader(this), LinearLayout.LayoutParams(-1, s.px(28)).apply { topMargin = s.px(40) }); return }
@@ -149,6 +137,50 @@ class SettingsActivity : Activity() {
     }
 
 
+    // ------------------------------------------------------------------------------- Updates
+
+    /** The newest builds on GitHub (null until looked up), and which device you pressed Update for. */
+    private var newest: JSONObject? = null
+    private var updating = HashSet<String>()
+
+    /** Asks GitHub for the newest builds right now (no saved answer). */
+    private fun lookUp() { Thread { val n = updater.newest(); runOnUiThread { if (n != null) newest = n; if (page == "updates") fill() } }.start() }
+
+    private val again = Runnable { if (updating.isNotEmpty() && page == "updates") { Hub.send("state_get"); fill() } }
+
+    private fun updates() {
+        val g = group()
+        val phoneV = updater.installed()
+        val tvV = Hub.state?.tvV ?: 0L
+        if ("phone" in updating && newest != null && phoneV >= newest!!.optLong("phone")) updating -= "phone"
+        if ("tv" in updating && newest != null && tvV >= newest!!.optLong("tv")) updating -= "tv"
+        row(g, R.drawable.ic_dev_phone, "Phone", "phone", phoneV) {
+            updater.check { f -> runOnUiThread { updater.install(f) } }
+        }
+        row(g, R.drawable.ic_dev_tv, "TV", "tv", tvV) { Hub.send("update_now") }
+        // While updating: look again every few seconds until the new version is in.
+        list.removeCallbacks(again)
+        if (updating.isNotEmpty()) list.postDelayed(again, 3000)
+    }
+
+    private fun row(g: LinearLayout, res: Int, name: String, which: String, have: Long, go: () -> Unit) {
+        val latest = newest?.optLong(which) ?: 0L
+        val newer = latest > have && have > 0
+        val sub: CharSequence = when {
+            have <= 0 -> "Version unknown"
+            latest <= 0 -> "Version $have"
+            newer -> android.text.SpannableString("Version $have → $latest").apply {
+                setSpan(android.text.style.ForegroundColorSpan(BLUE), length - latest.toString().length, length, 0) }
+            else -> "Version $have · Latest"
+        }
+        val right: View = if (which in updating) dots() else text(s, 16f).apply {
+            text = "Update"; setTextColor(if (newer) BLUE else Color.rgb(0x5a, 0x5a, 0x5e)) }
+        item(g, icon(res), name, sub, right = right) {
+            if (!newer || which in updating) return@item
+            updating += which; go(); fill()
+        }
+    }
+
     // ------------------------------------------------------------------------------- the phone-settings look
 
     private val BLUE = Color.rgb(0x3e, 0x91, 0xff)
@@ -176,7 +208,7 @@ class SettingsActivity : Activity() {
     }
 
     /** One row in a group: icon, name, a line under it, something on the right. */
-    private fun item(g: LinearLayout, icon: View, title: String, sub: String? = null, subBlue: Boolean = false, right: View? = null, onTap: () -> Unit) {
+    private fun item(g: LinearLayout, icon: View, title: String, sub: CharSequence? = null, subBlue: Boolean = false, right: View? = null, onTap: () -> Unit) {
         val r = FrameLayout(this)
         r.addView(icon, FrameLayout.LayoutParams(s.px(26), s.px(26), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = s.px(22) })
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
@@ -320,7 +352,8 @@ class SettingsActivity : Activity() {
 
     private fun lock() = LockGlyph(this).apply { minimumWidth = s.px(16); minimumHeight = s.px(16) }
 
-    override fun onStart() { super.onStart(); Hub.start(this); Hub.listen(onHub); if (page != null) { Hub.send("tvset_get", "page" to (page ?: "")); fill() } }
+    override fun onStart() { super.onStart(); Hub.start(this); Hub.listen(onHub)
+        if (page == "updates") { Hub.send("state_get"); lookUp(); fill() } else if (page != null) { Hub.send("tvset_get", "page" to (page ?: "")); fill() } }
     override fun onStop() { Hub.unlisten(onHub); Hub.stop(); super.onStop() }
 
     companion object { val GREEN = Color.rgb(30, 215, 96) }

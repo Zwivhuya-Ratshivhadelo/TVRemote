@@ -38,6 +38,12 @@ class HomeKeyService : AccessibilityService() {
         updater?.check { f -> main.post { waitingUpdate = f; installWhenIdle() } }
     }
 
+    /** Update pressed on the phone: download and install right now, whatever is on screen. */
+    fun updateNow() {
+        waitingUpdate?.let { f -> waitingUpdate = null; updater?.install(f); return }
+        updater?.check { f -> main.post { waitingUpdate = null; updater?.install(f) } }
+    }
+
     /** Updates only while our home screen is showing, so nothing you're watching gets interrupted. */
     private fun installWhenIdle() {
         val f = waitingUpdate ?: return
