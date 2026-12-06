@@ -121,8 +121,15 @@ class RemoteActivity : Activity(), SensorEventListener {
         // Your phone's keyboard, top right: types into the TV's box, or searches inside the app that's open.
         root.place(s, ImageView(this).apply { setImageResource(R.drawable.ic_keyboard); setPadding(s.px(10), s.px(10), s.px(10), s.px(10))
             setOnClickListener { tap(it)
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                // Pressed again while typing: close the keyboard and the line.
+                if (tvKeys.hasFocus()) {
+                    tvKeys.removeCallbacks(sendKeys); settingKeys = true; if (!keysUp) tvKeys.setText(""); settingKeys = false
+                    imm.hideSoftInputFromWindow(tvKeys.windowToken, 0); tvKeys.clearFocus(); tvKeys.alpha = 0f
+                    return@setOnClickListener
+                }
                 if (!keysUp) { settingKeys = true; tvKeys.setText(""); settingKeys = false; tvKeys.alpha = 1f; Hub.send("type_open") }
-                tvKeys.requestFocus(); (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(tvKeys, InputMethodManager.SHOW_IMPLICIT) } },
+                tvKeys.requestFocus(); imm.showSoftInput(tvKeys, InputMethodManager.SHOW_IMPLICIT) } },
             355f, 40f, 44f, 44f)
 
         // The arrows-and-OK button, top left.
