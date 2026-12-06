@@ -142,7 +142,7 @@ class RemoteLink(private val svc: HomeKeyService) {
             @Suppress("DEPRECATION")
             for (pi in pm.getInstalledPackages(android.content.pm.PackageManager.GET_ACTIVITIES or android.content.pm.PackageManager.GET_SERVICES or android.content.pm.PackageManager.GET_RECEIVERS)) {
                 if (!Regex("(?i)sky|mediatek|mtk|tv\\.settings|tvsettings|android\\.tv").containsMatchIn(pi.packageName)) continue
-                (pi.activities.orEmpty() + pi.services.orEmpty() + pi.receivers.orEmpty()).forEach { c -> if (key.containsMatchIn(c.name)) acts.put(c.name + (if (c.exported) " +" else "")) }
+                (listOf<android.content.pm.ComponentInfo>() + (pi.activities ?: emptyArray()) + (pi.services ?: emptyArray()) + (pi.receivers ?: emptyArray())).forEach { c -> if (key.containsMatchIn(c.name)) acts.put(c.name + (if (c.exported) " +" else "")) }
             }
         } catch (e: Throwable) { acts.put(e.toString()) }
         v.put("components", acts)
