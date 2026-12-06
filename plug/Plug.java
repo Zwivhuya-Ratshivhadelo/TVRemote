@@ -1,33 +1,58 @@
+import android.accessibilityservice.AccessibilityService;
 import android.content.Context;
-import java.lang.reflect.Method;
-import java.util.concurrent.TimeUnit;
-import org.json.JSONObject;
+import android.graphics.PixelFormat;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.view.View;
+import android.view.WindowManager;
+import org.json.JSONArray;
 
-/** Sent to the TV without installing anything. Checks Google push on the TV: is it set up, and does it give an address. */
+/**
+ * Sent to the TV without installing anything. While the TV is off, tries ways of switching the screen on,
+ * one at a time, and says which one worked.
+ */
 public class Plug {
+    static boolean on(Context c) { return ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).isInteractive(); }
+
     public static String run(Context ctx, String arg) throws Exception {
-        JSONObject o = new JSONObject();
-        ClassLoader cl = ctx.getClassLoader();
+        final AccessibilityService s = (AccessibilityService) ctx;
+        JSONArray log = new JSONArray();
+        log.put("start on=" + on(ctx));
+        if (on(ctx)) return log.toString();
+        Handler main = new Handler(Looper.getMainLooper());
+        // 1. A window of the helper's own that asks for the screen to come on.
+        final View[] v = new View[1];
+        main.post(() -> {
+            try {
+                v[0] = new View(s);
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED, PixelFormat.TRANSLUCENT);
+                ((WindowManager) s.getSystemService(Context.WINDOW_SERVICE)).addView(v[0], lp);
+            } catch (Throwable t) { log.put("1 err " + t); }
+        });
+        Thread.sleep(2500);
+        log.put("1 overlay on=" + on(ctx));
+        main.post(() -> { try { ((WindowManager) s.getSystemService(Context.WINDOW_SERVICE)).removeView(v[0]); } catch (Throwable t) { } });
+        if (on(ctx)) return log.toString();
+        // 2. The helper presses OK, then the headset button.
+        log.put("2a ok sent=" + s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DPAD_CENTER));
+        Thread.sleep(2000);
+        log.put("2a on=" + on(ctx));
+        if (on(ctx)) return log.toString();
+        log.put("2b hook sent=" + s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_KEYCODE_HEADSETHOOK));
+        Thread.sleep(2000);
+        log.put("2b on=" + on(ctx));
+        if (on(ctx)) return log.toString();
+        // 3. A bright screen wake lock.
         try {
-            Class<?> app = cl.loadClass("com.google.firebase.FirebaseApp");
-            o.put("apps", String.valueOf(app.getMethod("getApps", Context.class).invoke(null, ctx)));
-            Class<?> fm = cl.loadClass("com.google.firebase.messaging.FirebaseMessaging");
-            Object inst = fm.getMethod("getInstance").invoke(null);
-            Object task = fm.getMethod("getToken").invoke(inst);
-            Class<?> tasks = cl.loadClass("com.google.android.gms.tasks.Tasks");
-            Class<?> taskC = cl.loadClass("com.google.android.gms.tasks.Task");
-            Method await = tasks.getMethod("await", taskC, long.class, TimeUnit.class);
-            String tok = (String) await.invoke(null, task, 30L, TimeUnit.SECONDS);
-            o.put("token", tok == null ? "null" : tok.substring(0, Math.min(12, tok.length())) + "... (" + tok.length() + ")");
-            Class<?> hk = cl.loadClass("com.livingroom.home.HomeKeyService");
-            Object comp = hk.getField("Companion").get(null);
-            Object svc = comp.getClass().getMethod("getInstance").invoke(comp);
-            hk.getMethod("pushToken", String.class).invoke(svc, tok);
-            o.put("sent", true);
-        } catch (Throwable e) {
-            Throwable c = e; while (c.getCause() != null) c = c.getCause();
-            o.put("err", String.valueOf(e) + " / " + c);
-        }
-        return o.toString();
+            @SuppressWarnings("deprecation") PowerManager.WakeLock w = ((PowerManager) ctx.getSystemService(Context.POWER_SERVICE))
+                .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "lrh:try");
+            w.acquire(4000);
+        } catch (Throwable t) { log.put("3 err " + t); }
+        Thread.sleep(2000);
+        log.put("3 on=" + on(ctx));
+        return log.toString();
     }
 }
