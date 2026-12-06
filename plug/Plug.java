@@ -1,71 +1,75 @@
 import android.content.Context;
-import android.content.pm.ComponentInfo;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.List;
+import java.lang.reflect.Modifier;
+import java.util.Enumeration;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Sent to the TV without installing anything. Looks for the TV's own "wake on wireless network" switch:
- * MediaTek's TV settings (MtkTvConfig) and the Skyworth / TV-settings screens that mention waking or standby.
+ * Sent to the TV without installing anything. Finds the TV settings' "limit network in standby" switch:
+ * the words it shows on screen, the screens it lives on, and the setting it changes.
  */
 public class Plug {
-    static final Pattern KEY = Pattern.compile("(?i)wow|wol|woc|wake|standby|str_|network|suspend|quick|instant|power_on|poweron");
+    static final Pattern KEY = Pattern.compile("(?i)standby|limit_?network|network_?standby|energy|wake|power_?on|low_?power");
 
     public static String run(Context ctx, String arg) throws Exception {
         JSONObject o = new JSONObject();
-        // MediaTek TV interface, loaded from the system's own libraries.
-        JSONObject mtk = new JSONObject();
-        List<String> jars = new ArrayList<>();
-        for (String d : new String[] {"/system/framework", "/system_ext/framework", "/vendor/framework", "/product/framework", "/odm/framework"}) {
-            File[] fs = new File(d).listFiles();
-            if (fs == null) continue;
-            for (File f : fs) if (f.getName().endsWith(".jar") && Pattern.compile("(?i)mtk|mediatek|twoworlds|sky|mstar|tv").matcher(f.getName()).find()) jars.add(f.getPath());
-        }
-        o.put("jars", new JSONArray(jars));
-        ClassLoader app = ctx.getClassLoader();
-        String all = String.join(":", jars);
-        for (ClassLoader cl : new ClassLoader[] {app, new dalvik.system.PathClassLoader(all, app)}) {
+        String pkg = "com.android.tv.settings";
+        Context tvs = ctx.createPackageContext(pkg, Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY);
+        ClassLoader cl = tvs.getClassLoader();
+        // The words on screen.
+        JSONObject words = new JSONObject();
+        try {
+            Class<?> rs = Class.forName(pkg + ".R$string", true, cl);
+            for (Field f : rs.getFields()) {
+                if (!KEY.matcher(f.getName()).find()) continue;
+                try { words.put(f.getName(), tvs.getString(f.getInt(null))); } catch (Throwable t) { }
+            }
+        } catch (Throwable t) { words.put("_err", String.valueOf(t)); }
+        o.put("words", words);
+        // The screens (classes) about standby / power.
+        JSONArray classes = new JSONArray();
+        try {
+            String apk = ctx.getPackageManager().getApplicationInfo(pkg, 0).sourceDir;
+            o.put("apk", apk);
+            @SuppressWarnings("deprecation") dalvik.system.DexFile dex = new dalvik.system.DexFile(apk);
+            for (Enumeration<String> e = dex.entries(); e.hasMoreElements(); ) {
+                String n = e.nextElement();
+                if (n.startsWith(pkg) && Pattern.compile("(?i)standby|power|energy|limitnetwork").matcher(n).find()) classes.put(n);
+            }
+        } catch (Throwable t) { classes.put(String.valueOf(t)); }
+        o.put("classes", classes);
+        // What the switch's screens hold: their constants and methods.
+        JSONObject inside = new JSONObject();
+        for (int i = 0; i < classes.length(); i++) {
+            String n = classes.optString(i);
+            if (n.contains("$") && !Pattern.compile("(?i)limitnetwork").matcher(n).find()) continue;
             try {
-                Class<?> cfg = Class.forName("com.mediatek.twoworlds.tv.MtkTvConfig", true, cl);
-                Object inst = cfg.getMethod("getInstance").invoke(null);
-                Method get = null;
-                for (Method m : cfg.getMethods()) if (m.getName().equals("getConfigValue") && m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == String.class) get = m;
-                for (String cn : new String[] {"com.mediatek.twoworlds.tv.model.MtkTvConfigType", "com.mediatek.twoworlds.tv.model.MtkTvConfigTypeBase"}) {
-                    Class<?> c;
-                    try { c = Class.forName(cn, true, cl); } catch (Throwable t) { continue; }
-                    for (Field f : c.getFields()) {
-                        if (f.getType() != String.class || !KEY.matcher(f.getName()).find()) continue;
-                        String name = (String) f.get(null);
-                        String v;
-                        try { v = String.valueOf(get.invoke(inst, name)); } catch (Throwable t) { v = "err " + t.getCause(); }
-                        mtk.put(f.getName(), name + "=" + v);
-                    }
+                Class<?> c = Class.forName(n, false, cl);
+                JSONObject d = new JSONObject();
+                for (Field f : c.getDeclaredFields()) {
+                    if (!Modifier.isStatic(f.getModifiers())) continue;
+                    f.setAccessible(true);
+                    try { Object v = f.get(null); if (v instanceof String || v instanceof Number || v instanceof Boolean) d.put(f.getName(), String.valueOf(v)); } catch (Throwable t) { }
                 }
-                mtk.put("_loader", cl == app ? "app" : "jars");
-                break;
-            } catch (Throwable t) { mtk.put("_err_" + (cl == app ? "app" : "jars"), String.valueOf(t)); }
+                JSONArray ms = new JSONArray();
+                for (Method m : c.getDeclaredMethods()) ms.put(m.getName());
+                d.put("_methods", ms);
+                inside.put(n, d);
+            } catch (Throwable t) { inside.put(n, String.valueOf(t)); }
         }
-        o.put("mtk", mtk);
-        // Settings screens that sound like wake / standby switches.
-        JSONArray screens = new JSONArray();
-        PackageManager pm = ctx.getPackageManager();
-        for (PackageInfo pi : pm.getInstalledPackages(PackageManager.GET_ACTIVITIES | PackageManager.GET_SERVICES | PackageManager.GET_PROVIDERS)) {
-            if (!Pattern.compile("(?i)sky|mediatek|mtk|tv\\.settings|tvsettings|android\\.tv").matcher(pi.packageName).find()) continue;
-            List<ComponentInfo> cs = new ArrayList<>();
-            if (pi.activities != null) for (ComponentInfo c : pi.activities) cs.add(c);
-            if (pi.services != null) for (ComponentInfo c : pi.services) cs.add(c);
-            if (pi.providers != null) for (ComponentInfo c : pi.providers) cs.add(c);
-            for (ComponentInfo c : cs) if (KEY.matcher(c.name).find()) screens.put(c.name + (c.exported ? " +" : ""));
+        o.put("inside", inside);
+        // Every setting whose name sounds like it.
+        JSONObject set = new JSONObject();
+        for (String[] t : new String[][] {{"global", "content://settings/global"}, {"secure", "content://settings/secure"}, {"system", "content://settings/system"}}) {
+            try (android.database.Cursor c = ctx.getContentResolver().query(android.net.Uri.parse(t[1]), new String[] {"name", "value"}, null, null, null)) {
+                while (c != null && c.moveToNext()) { String k = c.getString(0); if (k != null && KEY.matcher(k).find()) set.put(t[0] + "." + k, c.getString(1)); }
+            } catch (Throwable e) { set.put(t[0] + "._err", String.valueOf(e)); }
         }
-        o.put("screens", screens);
-        o.put("libs", new JSONArray(pm.getSystemSharedLibraryNames()));
+        o.put("settings", set);
         return o.toString();
     }
 }
