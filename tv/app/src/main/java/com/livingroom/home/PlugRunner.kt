@@ -44,8 +44,19 @@ class PlugRunner(private val ctx: Context, private val seal: Seal, private val p
 
     private val said = JSONObject()
 
+    /** The newest plug-dist commit (GitHub's API is fresh within a minute; plain file links can be 5 minutes old). */
+    private fun head(): String = try {
+        JSONObject(String(fetch("https://api.github.com/repos/Zwivhuya-Ratshivhadelo/TVRemote/commits/plug-dist"))).optString("sha").ifEmpty { "plug-dist" }
+    } catch (e: Exception) { "plug-dist" }
+
+    private var at = "plug-dist"
     private fun get(name: String): ByteArray {
-        val c = URL("https://raw.githubusercontent.com/Zwivhuya-Ratshivhadelo/TVRemote/plug-dist/$name?t=${System.currentTimeMillis()}").openConnection() as HttpURLConnection
+        if (name == "plug.json") at = head()
+        return fetch("https://raw.githubusercontent.com/Zwivhuya-Ratshivhadelo/TVRemote/$at/$name?t=${System.currentTimeMillis()}")
+    }
+
+    private fun fetch(url: String): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000; c.readTimeout = 30_000
         try {
             if (c.responseCode != 200) throw java.io.IOException("HTTP " + c.responseCode)
