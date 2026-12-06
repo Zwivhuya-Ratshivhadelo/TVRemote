@@ -32,6 +32,19 @@ object Hub {
     @Volatile var tvOnline = false; private set
     /** Where Google push messages for the TV go (the TV sends it; kept from last time). */
     @Volatile var pushToken: String? = null; private set
+    /** Netflix: the show you're on (title, season/episode, picture link) and its picture once loaded. */
+    @Volatile var netflix: Triple<String, String, String>? = null; private set
+    @Volatile var netflixArt: Pair<String, Bitmap>? = null; private set
+    private fun loadNetflixArt() {
+        val url = netflix?.third?.takeIf { it.startsWith("http") } ?: return
+        if (netflixArt?.first == url) return
+        worker.execute { try {
+            val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 15000
+            val bmp = c.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+            if (bmp != null) { netflixArt = url to bmp; changed() }
+        } catch (e: Exception) { } }
+    }
     /** The state came from the TV on this link (not the copy saved from last time). */
     @Volatile var stateLive = false; private set
     var state: TvState? = null; private set
@@ -67,7 +80,7 @@ object Hub {
         if (state == null) loadCache(s)
         mqtt = Mqtt("lrh-ph-" + UUID.randomUUID().toString().take(8), null,
             onConnected = { m ->
-                m.subscribe(t("on"), t("state"), t("apps"), t("art"), t("found"), t("inst"), t("tvset"), t("push"))
+                m.subscribe(t("on"), t("state"), t("apps"), t("art"), t("found"), t("inst"), t("tvset"), t("push"), t("plugsay"))
                 synchronized(queue) {
                     val now = System.currentTimeMillis()
                     for ((at, b) in queue) if (now - at < 10_000) m.publish(t("cmd"), b)
@@ -110,6 +123,11 @@ object Hub {
                 val o = JSONObject(String(b))
                 found = o.optString("q") to (parseApps(o.optJSONArray("apps")?.toString() ?: "[]") ?: emptyList())
                 foundFailed = o.optBoolean("err"); changed()
+            } catch (e: Exception) { } }
+            t("plugsay") -> s.open(data)?.let { b -> try {
+                // The TV's newer code reports here; "netflix" is the show you're on (from Netflix's continue-watching row).
+                val v = JSONObject(String(b)).optString("netflix")
+                if (v.isNotEmpty()) { val o = JSONObject(v.substringAfter(' ')); netflix = Triple(o.optString("title"), o.optString("sub"), o.optString("art")); loadNetflixArt(); changed() }
             } catch (e: Exception) { } }
             t("push") -> s.open(data)?.let { b -> try { pushToken = JSONObject(String(b)).optString("token").ifEmpty { null }; save("push", b) } catch (e: Exception) { } }
             t("tvset") -> s.open(data)?.let { b -> try { tvSet = JSONObject(String(b)); changed() } catch (e: Exception) { } }

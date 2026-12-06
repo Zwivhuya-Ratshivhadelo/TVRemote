@@ -142,6 +142,7 @@ class SettingsActivity : Activity() {
     /** The newest builds on GitHub (null until looked up), and which device you pressed Update for. */
     private var newest: JSONObject? = null
     private var updating = HashSet<String>()
+    private var checking = false
 
     /** Asks GitHub for the newest builds right now (no saved answer). */
     private fun lookUp() { Thread { val n = updater.newest(); runOnUiThread { if (n != null) newest = n; if (page == "updates") fill() } }.start() }
@@ -158,6 +159,14 @@ class SettingsActivity : Activity() {
             updater.check { f -> runOnUiThread { updater.install(f) } }
         }
         row(g, R.drawable.ic_dev_tv, "TV", "tv", tvV) { Hub.send("update_now") }
+        // Check for updates: asks GitHub again right now, and the TV for its version.
+        val chk = android.widget.FrameLayout(this)
+        if (checking) chk.addView(dots(), android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        else chk.addView(text(s, 17f).apply { text = "Check for updates"; setTextColor(BLUE); gravity = Gravity.CENTER }, android.widget.FrameLayout.LayoutParams(-1, -1))
+        chk.setOnClickListener { tap(it); if (checking) return@setOnClickListener
+            checking = true; Hub.send("state_get"); Hub.send("update_check"); lookUp(); fill()
+            list.postDelayed({ checking = false; if (page == "updates") fill() }, 2500) }
+        g.addView(chk, LinearLayout.LayoutParams(-1, s.px(60)))
         // While updating: look again every few seconds until the new version is in.
         list.removeCallbacks(again)
         if (updating.isNotEmpty()) list.postDelayed(again, 3000)
@@ -173,8 +182,8 @@ class SettingsActivity : Activity() {
                 setSpan(android.text.style.ForegroundColorSpan(BLUE), length - latest.toString().length, length, 0) }
             else -> "Version $have · Latest"
         }
-        val right: View = if (which in updating) dots() else text(s, 16f).apply {
-            text = "Update"; setTextColor(if (newer) BLUE else Color.rgb(0x5a, 0x5a, 0x5e)) }
+        // "Update" only when there's a newer one.
+        val right: View? = if (which in updating) dots() else if (newer) text(s, 16f).apply { text = "Update"; setTextColor(BLUE) } else null
         item(g, icon(res), name, sub, right = right) {
             if (!newer || which in updating) return@item
             updating += which; go(); fill()

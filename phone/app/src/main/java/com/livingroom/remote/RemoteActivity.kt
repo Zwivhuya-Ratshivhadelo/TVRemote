@@ -53,7 +53,7 @@ class RemoteActivity : Activity(), SensorEventListener {
     private lateinit var padView: FrameLayout
     private var padOn = false
     private lateinit var sleep: SleepEyes
-    private lateinit var off: View
+    private lateinit var off: OffButton
     private lateinit var tvKeys: EditText
     private lateinit var micBtn: View
     private var rec: android.speech.SpeechRecognizer? = null
@@ -191,16 +191,9 @@ class RemoteActivity : Activity(), SensorEventListener {
         sleep = SleepEyes(this).apply { visibility = View.GONE; isClickable = true
             setOnClickListener { tap(it); Hub.send("wake"); PushSender.wake(this@RemoteActivity) } }
         root.addView(sleep, FrameLayout.LayoutParams(-1, -1))
-        off = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
-            setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true
-            // Off: tap to switch it on (by the link if it is up, and by Google push, which reaches the TV while it is off).
-            setOnClickListener { tap(it); Hub.send("wake"); PushSender.wake(this@RemoteActivity) }
-            addView(ImageView(this@RemoteActivity).apply { setImageResource(R.drawable.ic_power); setColorFilter(Color.rgb(107, 111, 124)) },
-                android.widget.LinearLayout.LayoutParams(s.px(64), s.px(64)))
-            addView(android.widget.TextView(this@RemoteActivity).apply { text = "TV is off"; textSize = 17f; setTextColor(Color.rgb(107, 111, 124))
-                gravity = android.view.Gravity.CENTER; setPadding(0, s.px(14), 0, 0) }, android.widget.LinearLayout.LayoutParams(-2, -2))
-        }
+        // Off: one power button. Tap it and the TV switches on (by the link if it's up, and by Google push, which reaches it while off).
+        off = OffButton(this).apply { visibility = View.GONE; isClickable = true
+            setOnClickListener { tap(it); (it as OffButton).pressed(); Hub.send("wake"); PushSender.wake(this@RemoteActivity) } }
         root.addView(off, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -414,11 +407,13 @@ class RemoteActivity : Activity(), SensorEventListener {
             badgeIcon.icon = app?.icon; badgeIcon.color = app?.color ?: Color.DKGRAY; badgeIcon.label = st.appLabel
             badgeLabel.text = st.appLabel
             val m = st.media
-            val art = Hub.art?.takeIf { m != null && it.first == m.art }?.second
+            // Netflix shares nothing about what's playing: use the show from its continue-watching row instead.
+            val nf = if (m == null && st.app == "com.netflix.ninja") Hub.netflix else null
+            val art = Hub.art?.takeIf { m != null && it.first == m.art }?.second ?: nf?.let { Hub.netflixArt?.takeIf { a -> a.first == it.third }?.second }
             if (art != null) { artImg.setImageBitmap(art); artImg.visibility = View.VISIBLE; artBubble.visibility = View.GONE }
             else { artImg.visibility = View.GONE; artBubble.visibility = View.VISIBLE; artBubble.icon = app?.icon; artBubble.color = app?.color ?: Color.DKGRAY; artBubble.label = st.appLabel }
-            title.text = m?.title?.takeIf { it.isNotBlank() } ?: st.appLabel
-            artist.text = m?.artist ?: ""
+            title.text = m?.title?.takeIf { it.isNotBlank() } ?: nf?.first?.takeIf { it.isNotBlank() } ?: st.appLabel
+            artist.text = m?.artist ?: nf?.second ?: ""
             for (v in progressRow) v.visibility = if (m != null && m.dur > 0) View.VISIBLE else View.INVISIBLE
             (playBtn.findViewWithTag<ImageView>("icon"))?.setImageResource(if (m?.playing == false) R.drawable.ic_play else R.drawable.ic_pause)
             setGlow(art?.let { averageColor(it) } ?: app?.color ?: Color.rgb(200, 210, 255))
@@ -565,7 +560,7 @@ class RemoteActivity : Activity(), SensorEventListener {
         fade(sleep, asleep)
         if (wasOff) { main.removeCallbacks(offCheck); fade(off, true) }
         else if (Hub.linked && !Hub.tvOnline) { if (off.visibility != View.VISIBLE) { main.removeCallbacks(offCheck); main.postDelayed(offCheck, 1500) } }
-        else { main.removeCallbacks(offCheck); fade(off, false) }
+        else { main.removeCallbacks(offCheck); fade(off, false); off.reset() }
     }
     private val offCheck = Runnable { if (Hub.linked && !Hub.tvOnline) fade(off, true) }
     private fun fade(v: View, on: Boolean) {
