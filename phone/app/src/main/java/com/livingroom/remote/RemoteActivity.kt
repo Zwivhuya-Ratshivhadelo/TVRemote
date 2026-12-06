@@ -194,6 +194,8 @@ class RemoteActivity : Activity(), SensorEventListener {
         off = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
             setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true
+            // Switched off with a power button: tap to switch it on. Unplugged or offline: nothing to reach.
+            setOnClickListener { if (Hub.tvOnline) Hub.send("wake") }
             addView(ImageView(this@RemoteActivity).apply { setImageResource(R.drawable.ic_power); setColorFilter(Color.rgb(107, 111, 124)) },
                 android.widget.LinearLayout.LayoutParams(s.px(64), s.px(64)))
             addView(android.widget.TextView(this@RemoteActivity).apply { text = "TV is off"; textSize = 17f; setTextColor(Color.rgb(107, 111, 124))
@@ -553,10 +555,12 @@ class RemoteActivity : Activity(), SensorEventListener {
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
-    /** Asleep: the slumbering eyes. Off (gone from the relay for a moment, not just connecting): "TV is off". */
+    /** Asleep (went off by itself): the slumbering eyes. Switched off, or gone from the relay (not just connecting): "TV is off". */
     private fun sleepOrOff() {
-        fade(sleep, Hub.tvOnline && Hub.stateLive && Hub.state?.asleep == true)
-        if (Hub.linked && !Hub.tvOnline) { if (off.visibility != View.VISIBLE) { main.removeCallbacks(offCheck); main.postDelayed(offCheck, 1500) } }
+        val live = Hub.tvOnline && Hub.stateLive
+        fade(sleep, live && Hub.state?.asleep == true)
+        if (live && Hub.state?.off == true) { main.removeCallbacks(offCheck); fade(off, true) }
+        else if (Hub.linked && !Hub.tvOnline) { if (off.visibility != View.VISIBLE) { main.removeCallbacks(offCheck); main.postDelayed(offCheck, 1500) } }
         else { main.removeCallbacks(offCheck); fade(off, false) }
     }
     private val offCheck = Runnable { if (Hub.linked && !Hub.tvOnline) fade(off, true) }

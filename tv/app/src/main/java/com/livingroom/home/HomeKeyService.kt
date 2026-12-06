@@ -98,6 +98,11 @@ class HomeKeyService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            lastInput = SystemClock.elapsedRealtime()
+            if (event.keyCode == KeyEvent.KEYCODE_POWER || event.keyCode == KeyEvent.KEYCODE_SLEEP || event.keyCode == KeyEvent.KEYCODE_SOFT_SLEEP) lastPower = lastInput
+            link?.onInput()
+        }
         if (event.keyCode != KeyEvent.KEYCODE_HOME) return false
         if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) return openHome(force = true)
         return true // the press itself: handled on release
@@ -180,6 +185,9 @@ class HomeKeyService : AccessibilityService() {
         private const val TAG = "LivingRoomHome"
         private const val GOOGLE_HOME = "com.google.android.apps.tv.launcherx"
         @Volatile var instance: HomeKeyService? = null
+        /** Last press on the TV's own remote, and last power press (when the TV passes it on). */
+        @Volatile var lastInput = SystemClock.elapsedRealtime()
+        @Volatile var lastPower = 0L
         @Volatile var lastDpad = ""
         private val INSTALLERS = setOf("com.google.android.packageinstaller", "com.android.packageinstaller")
         private val PERMISSION_UI = setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller", "com.android.packageinstaller", "com.google.android.packageinstaller")

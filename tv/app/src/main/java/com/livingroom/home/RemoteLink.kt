@@ -74,21 +74,53 @@ class RemoteLink(private val svc: HomeKeyService) {
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             if (i.action == Intent.ACTION_SCREEN_OFF) {
+                main.removeCallbacks(doze)
+                // Asleep: it went off by itself, after nobody touched it for the TV's sleep time.
+                // Off: a power button (the TV's remote, or the phone's), or anything else.
+                val now = SystemClock.elapsedRealtime()
+                val to = sleepAfter(includeScreen = true)
+                switchedOff = now - HomeKeyService.lastPower < 5000 || to <= 0 || now - HomeKeyService.lastInput < to - 90_000
                 try { awake.acquire() } catch (e: Exception) { }
                 try { wifiKeep?.acquire() } catch (e: Exception) { }
             } else {
                 try { if (awake.isHeld) awake.release() } catch (e: Exception) { }
                 try { if (wifiKeep?.isHeld == true) wifiKeep.release() } catch (e: Exception) { }
+                HomeKeyService.lastInput = SystemClock.elapsedRealtime()
+                onInput()
             }
             publishState()
         }
     }
 
-    /** Power on the phone: the eyes doze off on the TV, then it sleeps. Pressed while asleep: wakes it. */
+    @Volatile private var switchedOff = true
+
+    /** Power on the phone: switches the TV off, or on again. */
     private fun powerKey() {
         if (!power.isInteractive) { wake(); return }
-        try { svc.startActivity(Intent(svc, SleepActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        catch (e: Exception) { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }
+        HomeKeyService.lastPower = SystemClock.elapsedRealtime()
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+    }
+
+    /** How long the TV stays on untouched before it sleeps by itself (0 = never). */
+    private fun sleepAfter(includeScreen: Boolean): Long {
+        val cr = svc.contentResolver
+        val a = try { Settings.Secure.getLong(cr, "attentive_timeout", -1L) } catch (e: Exception) { -1L }
+        val b = if (includeScreen) try { Settings.System.getLong(cr, Settings.System.SCREEN_OFF_TIMEOUT, -1L) } catch (e: Exception) { -1L } else -1L
+        return listOf(a, b).filter { it in 60_000L..(24 * 3_600_000L) }.minOrNull() ?: 0L
+    }
+
+    /** A few seconds before the TV sleeps by itself, the eyes start dozing on it. */
+    private val doze = Runnable {
+        val to = sleepAfter(includeScreen = false)
+        if (to > 0 && power.isInteractive && SystemClock.elapsedRealtime() - HomeKeyService.lastInput >= to - 15_000)
+            try { svc.startActivity(Intent(svc, SleepActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+    }
+
+    fun onInput() {
+        main.removeCallbacks(doze)
+        val to = sleepAfter(includeScreen = false)
+        if (to <= 0 || !power.isInteractive) return
+        main.postDelayed(doze, maxOf(1000L, HomeKeyService.lastInput + to - 10_000 - SystemClock.elapsedRealtime()))
     }
 
     @Suppress("DEPRECATION")
@@ -118,6 +150,7 @@ class RemoteLink(private val svc: HomeKeyService) {
         try {
             svc.registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) })
             if (!power.isInteractive) { awake.acquire(); wifiKeep?.acquire() }
+            onInput()
         } catch (e: Exception) { }
         try {
             svc.registerReceiver(volume, IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction(HOME_LIST_CHANGED) })
@@ -129,6 +162,7 @@ class RemoteLink(private val svc: HomeKeyService) {
         tvset.stop()
         try { svc.unregisterReceiver(volume) } catch (e: Exception) { }
         try { svc.unregisterReceiver(screen) } catch (e: Exception) { }
+        main.removeCallbacks(doze)
         try { if (awake.isHeld) awake.release(); if (wifiKeep?.isHeld == true) wifiKeep.release() } catch (e: Exception) { }
         mqtt?.publish(t("on"), "0".toByteArray(), retain = true)
         mqtt?.stop()
@@ -276,7 +310,7 @@ class RemoteLink(private val svc: HomeKeyService) {
         o.put("v", Updater.versionOf(svc)).put("upd", Updater.last).put("dpad", HomeKeyService.lastDpad)
         if (kbd) o.put("kbd", JSONObject().put("on", true).put("text", kbdText))
         o.put("kbdSeen", kbdSeen)
-        if (!power.isInteractive) o.put("asleep", true)
+        if (!power.isInteractive) o.put(if (switchedOff) "off" else "asleep", true)
         scr?.let { o.put("scr", it) }
         if (sel.isNotEmpty()) o.put("sel", sel)
         app?.let { a ->
@@ -399,6 +433,10 @@ class RemoteLink(private val svc: HomeKeyService) {
         val n = o.optString("n")
         if (age > 5 * 60_000 || n.isEmpty() || !seen.add(n)) return
         if (seen.size > 300) seen.remove(seen.first())
+        // Using the phone remote counts as using the TV: no dozing off while you do.
+        if (o.optString("c") !in setOf("state_get", "apps_get", "tvset_get", "update_check", "wake") && power.isInteractive) {
+            HomeKeyService.lastInput = SystemClock.elapsedRealtime(); onInput()
+        }
         when (o.optString("c")) {
             "key" -> key(o.optString("k"))
             "open" -> open(o.optString("id"))

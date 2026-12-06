@@ -1,20 +1,16 @@
 package com.livingroom.home
 
-import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 
-/** Power on the phone: the eyes doze for a few seconds, then the TV goes to sleep. Any key on the TV's remote stops it. */
+/** The TV is about to sleep by itself: the eyes doze until it does. Any key on the TV's remote keeps it awake. */
 class SleepActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
-    private val sleepNow = Runnable {
-        HomeKeyService.instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
-        finish()
-    }
+    private val sleepNow = Runnable { finish() }   // in case the TV doesn't sleep after all
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -24,7 +20,7 @@ class SleepActivity : Activity() {
     override fun onResume() {
         super.onResume()
         main.removeCallbacks(sleepNow)
-        main.postDelayed(sleepNow, 6000)
+        main.postDelayed(sleepNow, 60_000)
     }
 
     override fun onPause() {
