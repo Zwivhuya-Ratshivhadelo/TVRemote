@@ -24,7 +24,7 @@ def opened(b):
     try: return AESGCM(key).decrypt(b[:12], b[12:], None)
     except Exception: return None
 if "on" in got: out["online"] = got["on"].decode(errors="replace")
-for t in ("state", "tvset", "found", "inst"):
+for t in ("state", "tvset", "found", "inst", "diag"):
     if t in got:
         p = opened(got[t]); out[t] = json.loads(p) if p else "could not unlock"
 if "apps" in got:
@@ -36,4 +36,4 @@ if "snap" in got:
     if p:
         z = p.index(b"\0"); out["snap"] = p[:z].decode()
         open("snap.jpg", "wb").write(p[z + 1:])
-print(json.dumps(out, indent=1)[:20000])
+print(json.dumps(out, indent=1)[:200000])

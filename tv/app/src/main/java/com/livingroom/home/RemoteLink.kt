@@ -73,7 +73,9 @@ class RemoteLink(private val svc: HomeKeyService) {
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
+            diag(i.action?.substringAfterLast('.') ?: "?")
             if (i.action == Intent.ACTION_SCREEN_OFF) {
+                main.removeCallbacks(tick); main.postDelayed(tick, 10_000)
                 main.removeCallbacks(doze)
                 // Asleep: it went off by itself, after nobody touched it for the TV's sleep time.
                 // Off: a power button (the TV's remote, or the phone's), or anything else.
@@ -93,6 +95,67 @@ class RemoteLink(private val svc: HomeKeyService) {
     }
 
     @Volatile private var switchedOff = true
+
+    // ------------------------------------------------------------------------------- what happens while off
+
+    /** A diary of what the TV does after it's switched off (kept across restarts), read from GitHub to see why it goes offline. */
+    private val diary = svc.getSharedPreferences("diag", Context.MODE_PRIVATE)
+    private val diaryLines = ArrayDeque<String>().apply { diary.getString("log", "")!!.split("\n").filter { it.isNotEmpty() }.forEach { add(it) } }
+    fun diag(what: String) {
+        val line = "${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.UK).format(java.util.Date())} up=${SystemClock.uptimeMillis() / 1000} el=${SystemClock.elapsedRealtime() / 1000} $what"
+        synchronized(diaryLines) {
+            diaryLines.addLast(line); while (diaryLines.size > 300) diaryLines.removeFirst()
+            diary.edit().putString("log", diaryLines.joinToString("\n")).apply()
+        }
+    }
+    /** While off: a tick every 10 s. Gaps between ticks (and "up" falling behind "el") mean the TV froze. */
+    private val tick = object : Runnable {
+        override fun run() {
+            if (power.isInteractive) return
+            val cm = svc.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            @Suppress("DEPRECATION") val wifiOn = try { (svc.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).isWifiEnabled } catch (e: Exception) { null }
+            diag("tick net=${cm.activeNetwork != null} wifi=$wifiOn link=${mqtt?.connected} wl=${awake.isHeld} wifiLock=${wifiKeep?.isHeld}")
+            main.postDelayed(this, 10_000)
+        }
+    }
+    private val netWatch = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(n: android.net.Network) { diag("net available") }
+        override fun onLost(n: android.net.Network) { diag("net lost") }
+    }
+    private val wifiWatch = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { diag("wifi state ${i.getIntExtra(WifiManager.EXTRA_WIFI_STATE, -1)}") }
+    }
+
+    /** The diary, plus every setting and system property that could keep the TV on the internet while off. */
+    private fun publishDiag() {
+        val s = seal ?: return
+        val o = JSONObject()
+        synchronized(diaryLines) { o.put("log", JSONArray(diaryLines.toList())) }
+        val pat = Regex("(?i)wake|wol|wow|standby|stand_by|suspend|str|quick|instant|fast_?boot|network|cec|power|sleep|idle|doze|keep|always")
+        val set = JSONObject()
+        for ((name, uri) in listOf("global" to Settings.Global.CONTENT_URI, "secure" to Settings.Secure.CONTENT_URI, "system" to Settings.System.CONTENT_URI)) {
+            try {
+                svc.contentResolver.query(uri, arrayOf("name", "value"), null, null, null)?.use { c ->
+                    while (c.moveToNext()) { val k = c.getString(0) ?: continue; if (pat.containsMatchIn(k)) set.put("$name.$k", c.getString(1) ?: "") }
+                }
+            } catch (e: Exception) { set.put("$name.error", e.toString()) }
+        }
+        o.put("settings", set)
+        try {
+            val props = JSONObject()
+            Runtime.getRuntime().exec("getprop").inputStream.bufferedReader().readLines().forEach { l ->
+                val m = Regex("""^\[(.*?)]: \[(.*)]$""").find(l) ?: return@forEach
+                if (pat.containsMatchIn(m.groupValues[1])) props.put(m.groupValues[1], m.groupValues[2])
+            }
+            o.put("props", props)
+        } catch (e: Exception) { o.put("props", e.toString()) }
+        try {
+            val dim = svc.getSystemService(Context.POWER_SERVICE) as PowerManager
+            o.put("ignoringBattery", dim.isIgnoringBatteryOptimizations(svc.packageName))
+            o.put("deviceIdle", dim.isDeviceIdleMode)
+        } catch (e: Exception) { }
+        mqtt?.publish(t("diag"), s.seal(o.toString().toByteArray()), retain = true)
+    }
 
     /** Power on the phone: switches the TV off, or on again. */
     private fun powerKey() {
@@ -126,10 +189,12 @@ class RemoteLink(private val svc: HomeKeyService) {
     @Suppress("DEPRECATION")
     private fun wake() {
         if (power.isInteractive) { publishState(); return }
+        diag("wake asked")
         try {
             power.newWakeLock(PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "lrh:wake")
                 .acquire(5000)
-        } catch (e: Exception) { Log.w("RemoteLink", "wake", e) }
+        } catch (e: Exception) { diag("wake failed $e") }
+        main.postDelayed({ diag("after wake: on=${power.isInteractive}") }, 2000)
     }
 
     fun start() {
@@ -139,16 +204,20 @@ class RemoteLink(private val svc: HomeKeyService) {
             onConnected = { m ->
                 m.subscribe(t("cmd"))
                 m.publish(t("on"), "1".toByteArray(), retain = true)
+                worker.execute { publishDiag() }
                 main.post { publishState(); publishApps() }
             },
             onMessage = { topic, data -> if (topic == t("cmd")) s.open(data)?.let { main.post { handle(String(it)) } } },
-            onLink = { })
+            onLink = { up -> diag(if (up) "link up" else "link down") })
         mqtt?.start()
         store.start()
         tvset.start()
         watchMedia()
         try {
             svc.registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) })
+            svc.registerReceiver(wifiWatch, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION))
+            (svc.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).registerDefaultNetworkCallback(netWatch)
+            diag("started")
             if (!power.isInteractive) { awake.acquire(); wifiKeep?.acquire() }
             onInput()
         } catch (e: Exception) { }
@@ -466,6 +535,7 @@ class RemoteLink(private val svc: HomeKeyService) {
             "install" -> store.install(o.optString("id"))
             "state_get" -> publishState()
             "wake" -> wake()
+            "diag" -> worker.execute { publishDiag() }
         }
     }
 
