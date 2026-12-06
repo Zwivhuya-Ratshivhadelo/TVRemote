@@ -144,22 +144,39 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /** What you just tapped (network or device), with dots until the TV says it's done. */
+    private var pending = ""
+    private var pendingAt = 0L
+    private fun busy(key: String) = pending == key && System.currentTimeMillis() - pendingAt < 20_000
+    private fun startPending(key: String) { pending = key; pendingAt = System.currentTimeMillis(); fill(); list.postDelayed({ if (pending == key) { pending = ""; fill() } }, 20_000) }
+    private fun dots() = Loader(this).apply { layoutParams = FrameLayout.LayoutParams(s.px(44), s.px(20)) }.also { it.minimumWidth = s.px(44); it.minimumHeight = s.px(20) }
+
+    /** Like your phone's own Wi-Fi page: the switch, the network you're on, then the ones around you. */
     private fun wifi(w: JSONObject) {
+        val on = w.optBoolean("on", true)
+        row("Wi-Fi", right = Toggle(this).apply { this.on = on }) { Hub.send("wifi_power", "on" to !on); setLocal("wifi", "on", !on) }
+        if (!on) return
         val ssid = w.optString("ssid")
+        if (pending.startsWith("w:") && (pending == "w:$ssid" || pending == "w:-" && ssid.isEmpty())) pending = ""
         if (ssid.isNotEmpty()) {
-            label("CONNECTED")
-            row(ssid, sub = w.optString("signal").takeIf { it.isNotEmpty() }, right = tick())
+            label("CURRENT NETWORK")
+            // Tap the network you're on to disconnect.
+            row(ssid, sub = "Connected", left = WifiGlyph(this, w.optInt("level", 3)), right = if (busy("w:-")) dots() else tick()) {
+                startPending("w:-"); Hub.send("wifi_leave")
+            }
         }
         val nets = w.optJSONArray("nets")
         if (nets != null && nets.length() > 0) {
-            label("OTHER NETWORKS")
+            label("AVAILABLE NETWORKS")
             for (i in 0 until nets.length()) {
                 val n = nets.optJSONObject(i) ?: continue
                 val name = n.optString("ssid"); if (name.isEmpty() || name == ssid) continue
-                val locked = n.optBoolean("lock")
-                // Tap: the TV tries to join. Saved networks just connect; the password box only shows when the TV asks for one.
-                row(name, right = if (locked) lock() else null) { joining = null; Hub.send("wifi_join", "ssid" to name); fill() }
-                if (joining == name || w.optString("needPass") == name) password(name)
+                val saved = n.optBoolean("saved")
+                val right: View? = if (busy("w:$name")) dots() else if (n.optBoolean("lock") && !saved) lock() else null
+                row(name, sub = if (saved) "Saved" else null, left = WifiGlyph(this, n.optInt("level", 2)), right = right) {
+                    joining = null; startPending("w:$name"); Hub.send("wifi_join", "ssid" to name)
+                }
+                if (w.optString("needPass") == name) { if (pending == "w:$name") pending = ""; password(name) }
             }
         }
     }
@@ -177,34 +194,35 @@ class SettingsActivity : Activity() {
         line.addView(box, FrameLayout.LayoutParams(-1, -1))
         line.addView(roundButton(s, R.drawable.ic_send, 44f, iconSize = 20f) {
             val pw = box.text.toString(); if (pw.isEmpty()) return@roundButton
-            Hub.send("wifi_join", "ssid" to name, "pass" to pw); joining = null; fill()
+            Hub.send("wifi_join", "ssid" to name, "pass" to pw); joining = null; startPending("w:$name")
         }, FrameLayout.LayoutParams(s.px(44), s.px(44), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = s.px(6) })
         list.addView(line, LinearLayout.LayoutParams(-1, s.px(56)).apply { topMargin = s.px(10) })
         box.requestFocus()
     }
 
+    /** Like your phone's own Bluetooth page: the switch, paired devices (tap to connect or disconnect), devices nearby (tap to pair). */
     private fun bluetooth(b: JSONObject) {
         val on = b.optBoolean("on")
-        row("Bluetooth", right = Toggle(this).apply { this.on = on }) {
-            Hub.send("bt_power", "on" to !on); setLocal("bt", "on", !on)
-        }
+        row("Bluetooth", right = Toggle(this).apply { this.on = on }) { Hub.send("bt_power", "on" to !on); setLocal("bt", "on", !on) }
         if (!on) return
-        val devs = b.optJSONArray("devices") ?: org.json.JSONArray()
-        val connected = (0 until devs.length()).mapNotNull { devs.optJSONObject(it) }.filter { it.optBoolean("conn") }
-        val paired = (0 until devs.length()).mapNotNull { devs.optJSONObject(it) }.filter { !it.optBoolean("conn") }
-        if (connected.isNotEmpty()) { label("CONNECTED"); for (d in connected) row(d.optString("name"), sub = d.optString("kind").takeIf { it.isNotEmpty() }, right = tick()) }
-        if (paired.isNotEmpty()) {
-            label("PAIRED")
-            for (d in paired) row(d.optString("name"), right = text(s, 14f, alpha = 0.6f).apply { text = "Connect" }) {
-                Hub.send("bt_connect", "addr" to d.optString("addr"))
+        val devs = (0 until (b.optJSONArray("devices")?.length() ?: 0)).mapNotNull { b.optJSONArray("devices")?.optJSONObject(it) }
+        if (devs.isNotEmpty()) {
+            label("PAIRED DEVICES")
+            for (d in devs) {
+                val addr = d.optString("addr"); val conn = d.optBoolean("conn")
+                val key = "b:$addr:$conn"
+                if (pending.startsWith("b:$addr:") && pending != key) pending = ""   // its state changed: done
+                row(d.optString("name"), sub = if (conn) "Connected" else d.optString("kind").takeIf { it.isNotEmpty() },
+                    right = if (busy(key)) dots() else if (conn) tick() else null) { startPending(key); Hub.send("bt_tap", "addr" to addr) }
             }
         }
         val near = b.optJSONArray("nearby")
         if (near != null && near.length() > 0) {
-            label("NEARBY")
+            label("AVAILABLE DEVICES")
             for (k in 0 until near.length()) {
                 val d = near.optJSONObject(k) ?: continue
-                row(d.optString("name"), right = text(s, 14f, alpha = 0.6f).apply { text = "Pair" }) { Hub.send("bt_pair", "addr" to d.optString("addr")) }
+                val addr = d.optString("addr")
+                row(d.optString("name"), right = if (busy("p:$addr")) dots() else null) { startPending("p:$addr"); Hub.send("bt_pair", "addr" to addr) }
             }
         }
     }
@@ -227,13 +245,14 @@ class SettingsActivity : Activity() {
             LinearLayout.LayoutParams(-1, s.px(60)))
     }
 
-    private fun row(title: String, sub: String? = null, right: View? = null, onTap: (() -> Unit)? = null) {
+    private fun row(title: String, sub: String? = null, right: View? = null, left: View? = null, onTap: (() -> Unit)? = null) {
         val r = FrameLayout(this)
         r.addView(View(this).apply { setBackgroundColor(Color.argb(20, 255, 255, 255)) }, FrameLayout.LayoutParams(-1, maxOf(1, s.px(1)), Gravity.BOTTOM))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
         col.addView(text(s, 18f).apply { text = title; gravity = Gravity.START; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL) }, LinearLayout.LayoutParams(-1, -2))
         if (sub != null) col.addView(text(s, 12f, alpha = 0.55f).apply { text = sub; gravity = Gravity.START }, LinearLayout.LayoutParams(-1, -2))
-        r.addView(col, FrameLayout.LayoutParams(-1, -1).apply { rightMargin = s.px(90) })
+        if (left != null) r.addView(left, FrameLayout.LayoutParams(s.px(24), s.px(24), Gravity.START or Gravity.CENTER_VERTICAL))
+        r.addView(col, FrameLayout.LayoutParams(-1, -1).apply { rightMargin = s.px(90); if (left != null) leftMargin = s.px(40) })
         if (right != null) r.addView(right, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
         if (onTap != null) r.setOnClickListener { tap(it); onTap() }
         list.addView(r, LinearLayout.LayoutParams(-1, s.px(68)))
@@ -281,6 +300,21 @@ class SettingsActivity : Activity() {
             p.color = if (on) Color.WHITE else Color.argb(46, 255, 255, 255); c.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, p)
             p.color = if (on) Color.BLACK else Color.WHITE; val k = h * 0.4f
             c.drawCircle(if (on) width - r else r, r, k, p)
+        }
+    }
+
+    /** Wi-Fi signal: three arcs and a dot, the strong ones lit. */
+    class WifiGlyph(ctx: android.content.Context, private val level: Int) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        override fun onDraw(c: Canvas) {
+            val u = width / 24f; p.strokeWidth = 2.2f * u
+            val cx = 12f * u; val cy = 19f * u
+            for (k in 0..3) {
+                p.color = if (k <= level) Color.WHITE else Color.argb(70, 255, 255, 255)
+                if (k == 0) { p.style = Paint.Style.FILL; c.drawCircle(cx, cy, 1.4f * u, p); p.style = Paint.Style.STROKE; continue }
+                val r = (4f + (k - 1) * 4.5f) * u
+                c.drawArc(cx - r, cy - r, cx + r, cy + r, 225f, 90f, false, p)
+            }
         }
     }
 

@@ -63,58 +63,86 @@ class TvSettings(private val svc: HomeKeyService, private val send: (String) -> 
 
     // ------------------------------------------------------------------------------- Wi-Fi
 
+    @Suppress("DEPRECATION", "MissingPermission")
+    private fun saved(): Map<String, Int> = try {
+        (wifi.configuredNetworks ?: emptyList()).mapNotNull { c -> c.SSID?.trim('"')?.takeIf { it.isNotEmpty() }?.let { it to c.networkId } }.toMap()
+    } catch (e: Exception) { emptyMap() }
+
+    @Suppress("DEPRECATION")
     private fun wifiJson(): JSONObject {
         val o = JSONObject()
-        @Suppress("DEPRECATION") val info = wifi.connectionInfo
+        o.put("on", wifi.isWifiEnabled)
+        val info = wifi.connectionInfo
         val ssid = info?.ssid?.trim('"')?.takeIf { it.isNotBlank() && it != "<unknown ssid>" } ?: ""
         o.put("ssid", ssid)
-        if (ssid.isNotEmpty()) {
-            @Suppress("DEPRECATION") val level = WifiManager.calculateSignalLevel(info.rssi, 4)
-            o.put("signal", when (level) { 3 -> "Strong"; 2 -> "Good"; 1 -> "Fair"; else -> "Weak" })
-        }
+        if (ssid.isNotEmpty()) o.put("level", WifiManager.calculateSignalLevel(info.rssi, 4))
+        val known = saved()
         val nets = JSONArray()
-        @Suppress("DEPRECATION")
         val results = try { wifi.scanResults } catch (e: Exception) { emptyList() }
-        results.filter { !it.SSID.isNullOrBlank() && it.SSID != ssid }.sortedByDescending { it.level }.distinctBy { it.SSID }.take(12).forEach { r ->
+        results.filter { !it.SSID.isNullOrBlank() && it.SSID != ssid }.sortedByDescending { it.level }.distinctBy { it.SSID }.take(15).forEach { r ->
             val caps = r.capabilities ?: ""
-            nets.put(JSONObject().put("ssid", r.SSID).put("lock", listOf("WPA", "WEP", "SAE", "PSK", "EAP").any { caps.contains(it) }))
+            nets.put(JSONObject().put("ssid", r.SSID).put("level", WifiManager.calculateSignalLevel(r.level, 4))
+                .put("lock", listOf("WPA", "WEP", "SAE", "PSK", "EAP").any { caps.contains(it) }).put("saved", known.containsKey(r.SSID)))
         }
         o.put("nets", nets)
         if (needPass.isNotEmpty() && needPass != ssid) o.put("needPass", needPass)
         return o
     }
 
-    /** The network the TV asked a password for (the phone then shows the password box for it). */
+    /** The network that needs a password before it can join (the phone then shows the password box for it). */
     private var needPass = ""
 
-    /**
-     * Joins [ssid]. Saved networks connect straight away; only when the TV asks for a password, and none was
-     * given, the phone is told to ask you for it.
-     */
+    @Suppress("DEPRECATION")
+    fun wifiPower(on: Boolean) {
+        try { wifi.isWifiEnabled = on } catch (e: Exception) { Log.w(TAG, "wifi power", e) }
+        main.postDelayed({ publish() }, 3000)
+    }
+
+    /** Leaves the network the TV is on. */
+    @Suppress("DEPRECATION")
+    fun leaveWifi() {
+        try { wifi.disconnect() } catch (e: Exception) { Log.w(TAG, "wifi disconnect", e) }
+        main.postDelayed({ publish() }, 1500)
+    }
+
+    /** Joins [ssid]: a saved network straight away; a new one with [pass] (or asks the phone for it). */
+    @Suppress("DEPRECATION", "MissingPermission")
     fun joinWifi(ssid: String, pass: String) {
         if (ssid.isBlank()) return
         needPass = ""
-        val steps = ArrayList<Step>()
-        steps += Step("find $ssid", 12_000) { pressNamed(it, ssid, scroll = true) }
-        steps += Step("password?", 4500, optional = true) { r ->
-            val box = all(r).firstOrNull { it.isEditable && it.isVisibleToUser } ?: return@Step false
-            if (pass.isEmpty()) { needPass = ssid; true } else type(r, pass)
+        val known = saved()[ssid]
+        val id = when {
+            known != null && pass.isEmpty() -> known
+            else -> {
+                val r = (try { wifi.scanResults } catch (e: Exception) { emptyList() }).firstOrNull { it.SSID == ssid }
+                val caps = r?.capabilities ?: "WPA"
+                val open = listOf("WPA", "WEP", "SAE", "PSK", "EAP").none { caps.contains(it) }
+                if (!open && pass.isEmpty()) { needPass = ssid; publish(); return }
+                known?.let { wifi.removeNetwork(it) }
+                val c = android.net.wifi.WifiConfiguration().apply {
+                    SSID = "\"" + ssid + "\""
+                    when {
+                        open -> allowedKeyManagement.set(android.net.wifi.WifiConfiguration.KeyMgmt.NONE)
+                        caps.contains("WEP") -> { allowedKeyManagement.set(android.net.wifi.WifiConfiguration.KeyMgmt.NONE); wepKeys[0] = "\"" + pass + "\""; wepTxKeyIndex = 0 }
+                        else -> preSharedKey = "\"" + pass + "\""
+                    }
+                }
+                wifi.addNetwork(c)
+            }
         }
-        // Some TVs want "Connect" pressed as well; if there is none, it's already connecting.
-        var at = 0L
-        steps += Step("connect", 6000, optional = true) { r ->
-            if (needPass.isNotEmpty()) return@Step true
-            if (at == 0L) at = android.os.SystemClock.uptimeMillis()
-            pressNamed(r, "Connect") || android.os.SystemClock.uptimeMillis() - at > 2500
-        }
-        driver.run(Intent(Settings.ACTION_WIFI_SETTINGS), steps) { publish(); main.postDelayed({ publish() }, 6000) }
+        if (id < 0) { Log.w(TAG, "wifi: couldn't add $ssid"); publish(); return }
+        try { wifi.disconnect(); wifi.enableNetwork(id, true); wifi.reconnect() } catch (e: Exception) { Log.w(TAG, "wifi join", e) }
+        main.postDelayed({ publish() }, 4000)
+        main.postDelayed({ publish() }, 10_000)
     }
 
     // ------------------------------------------------------------------------------- Bluetooth
 
-    private fun btAllowed() = android.os.Build.VERSION.SDK_INT < 31 ||
+    /** Built for Android 9's rules, Bluetooth needs no extra permission (see build.gradle). */
+    private val legacy = svc.applicationInfo.targetSdkVersion < 31
+    private fun btAllowed() = legacy || android.os.Build.VERSION.SDK_INT < 31 ||
         svc.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    private fun scanAllowed() = android.os.Build.VERSION.SDK_INT < 31 ||
+    private fun scanAllowed() = legacy || android.os.Build.VERSION.SDK_INT < 31 ||
         svc.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
 
     /** Devices nearby that aren't paired yet (address → name), found while the phone's Bluetooth page is open. */
@@ -224,15 +252,26 @@ class TvSettings(private val svc: HomeKeyService, private val send: (String) -> 
         main.postDelayed({ watchProfiles(); publish() }, 2500)
     }
 
+    /** Tap on a paired device: connects it, or disconnects it when it's connected. */
     @Suppress("MissingPermission")
-    fun btConnect(addr: String) {
+    fun btTap(addr: String) {
         val a = bt ?: return
-        if (!btAllowed()) { askBt(); return }
-        val name = try { a.getRemoteDevice(addr).name } catch (e: Exception) { null } ?: return
+        val d = try { a.getRemoteDevice(addr) } catch (e: Exception) { return }
+        val connected = proxies.values.any { p -> try { p.connectedDevices.any { it.address == addr } } catch (e: Exception) { false } }
+        // Straight through Android first; if it refuses, through the TV's Bluetooth menu.
+        val done = proxies.values.any { p ->
+            try { p.javaClass.getMethod(if (connected) "disconnect" else "connect", BluetoothDevice::class.java).invoke(p, d) as? Boolean == true }
+            catch (e: Exception) { false }
+        }
+        if (done) { main.postDelayed({ publish() }, 2500); main.postDelayed({ publish() }, 7000); return }
+        val name = try { d.name } catch (e: Exception) { null } ?: return
         val steps = listOf(
             Step("find $name", 12_000) { pressNamed(it, name, scroll = true) },
-            Step("connect", 8000) { pressNamed(it, "Connect") },
-            MenuDriver.pause(3000))
+            Step(if (connected) "disconnect" else "connect", 8000) { r ->
+                if (connected) pressNamed(r, "Disconnect", loose = true) else pressNamed(r, "Connect", loose = true)
+            },
+            Step("confirm", 3000, optional = true) { r -> pressNamed(r, "OK") || pressNamed(r, "Disconnect") },
+            MenuDriver.pause(2000))
         driver.run(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), steps) { main.postDelayed({ publish() }, 3000) }
     }
 

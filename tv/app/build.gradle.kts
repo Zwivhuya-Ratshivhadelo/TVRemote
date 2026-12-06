@@ -10,7 +10,9 @@ android {
     defaultConfig {
         applicationId = "com.livingroom.home"
         minSdk = 26
-        targetSdk = 34
+        // Android 9's rules: they still let an app join, leave and switch Wi-Fi, and use Bluetooth, by itself
+        // (newer rules only allow that from the TV's own settings).
+        targetSdk = 28
         // GitHub numbers each build, so every new build is an update of the one before.
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
         versionName = "1." + (System.getenv("VERSION_CODE") ?: "0")
