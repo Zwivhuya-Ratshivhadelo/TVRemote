@@ -29,13 +29,14 @@ class HomeKeyService : AccessibilityService() {
     @Volatile private var waitingUpdate: java.io.File? = null
     private var front = ""
 
-    /** Checks GitHub for a newer build: 1 minute after starting, every 30 minutes, when the TV wakes, and whenever the phone asks. */
+    /** Checks GitHub for a newer build: 1 minute after starting, every 10 minutes, when the TV wakes, and whenever the phone asks. */
     private val updateTick = object : Runnable {
-        override fun run() { checkUpdate(); main.postDelayed(this, 30 * 60_000L) }
+        override fun run() { checkUpdate(); main.postDelayed(this, 10 * 60_000L) }
     }
 
+    /** A new build installs as soon as it's found, whatever is on screen (the helper presses Install). */
     fun checkUpdate() {
-        updater?.check { f -> main.post { waitingUpdate = f; installWhenIdle() } }
+        updater?.check { f -> main.post { waitingUpdate = null; updater?.install(f) } }
     }
 
     /** Update pressed on the phone: download and install right now, whatever is on screen. */
