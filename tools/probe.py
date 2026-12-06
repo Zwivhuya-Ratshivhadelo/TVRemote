@@ -33,7 +33,9 @@ if cmd == "pushwake":
     pk = serialization.load_pem_private_key(k["private_key"].encode(), None)
     jwt = head + b"." + claims + b"." + b64(pk.sign(head + b"." + claims, pd.PKCS1v15(), hashes.SHA256()))
     tok = json.loads(urllib.request.urlopen(k["token_uri"], urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt}).encode()).read())["access_token"]
-    time.sleep(2)
+    for _ in range(20):
+        if "push" in got: break
+        time.sleep(1)
     tv = json.loads(AESGCM(key).decrypt(got["push"][:12], got["push"][12:], None))["token"]
     t = str(int(time.time() * 1000))
     sig = hm.new(("lrh-push:" + secret).encode(), ("wake:" + t).encode(), hashlib.sha256).hexdigest()
