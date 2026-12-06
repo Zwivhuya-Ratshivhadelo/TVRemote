@@ -189,13 +189,13 @@ class RemoteActivity : Activity(), SensorEventListener {
         root.place(s, volNum, 368f, 518f, 50f, 20f)
         // Over everything: the TV asleep (tap to wake it), or the TV off.
         sleep = SleepEyes(this).apply { visibility = View.GONE; isClickable = true
-            setOnClickListener { Hub.send("wake") } }
+            setOnClickListener { tap(it); Hub.send("wake"); PushSender.wake(this@RemoteActivity) } }
         root.addView(sleep, FrameLayout.LayoutParams(-1, -1))
         off = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
             setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true
-            // Switched off with a power button: tap to switch it on. Unplugged or offline: nothing to reach.
-            setOnClickListener { if (Hub.tvOnline) Hub.send("wake") }
+            // Off: tap to switch it on (by the link if it is up, and by Google push, which reaches the TV while it is off).
+            setOnClickListener { tap(it); Hub.send("wake"); PushSender.wake(this@RemoteActivity) }
             addView(ImageView(this@RemoteActivity).apply { setImageResource(R.drawable.ic_power); setColorFilter(Color.rgb(107, 111, 124)) },
                 android.widget.LinearLayout.LayoutParams(s.px(64), s.px(64)))
             addView(android.widget.TextView(this@RemoteActivity).apply { text = "TV is off"; textSize = 17f; setTextColor(Color.rgb(107, 111, 124))

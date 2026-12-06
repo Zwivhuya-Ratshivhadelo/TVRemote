@@ -34,6 +34,9 @@ jobs:
           test -n "$LINK_KEY" || { echo "The LINK_KEY secret is missing"; exit 1; }
           python3 -m pip install --quiet cryptography
           python3 tools/seal.py open signing/release.p12.bin "$RUNNER_TEMP/release.p12"
+          # The Firebase key the phone uses to switch the TV on by Google push.
+          mkdir -p phone/app/src/main/res/raw
+          python3 tools/seal.py open signing/push-key.json.bin phone/app/src/main/res/raw/push_key.json
           for p in tv phone; do
             printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="link_key" translatable="false">%s</string>\n</resources>\n' "$LINK_KEY" > $p/app/src/main/res/values/link.xml
           done

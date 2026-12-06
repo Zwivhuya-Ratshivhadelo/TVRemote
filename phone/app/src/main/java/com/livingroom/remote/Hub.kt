@@ -30,6 +30,8 @@ object Hub {
 
     @Volatile var linked = false; private set
     @Volatile var tvOnline = false; private set
+    /** Where Google push messages for the TV go (the TV sends it; kept from last time). */
+    @Volatile var pushToken: String? = null; private set
     /** The state came from the TV on this link (not the copy saved from last time). */
     @Volatile var stateLive = false; private set
     var state: TvState? = null; private set
@@ -65,7 +67,7 @@ object Hub {
         if (state == null) loadCache(s)
         mqtt = Mqtt("lrh-ph-" + UUID.randomUUID().toString().take(8), null,
             onConnected = { m ->
-                m.subscribe(t("on"), t("state"), t("apps"), t("art"), t("found"), t("inst"), t("tvset"))
+                m.subscribe(t("on"), t("state"), t("apps"), t("art"), t("found"), t("inst"), t("tvset"), t("push"))
                 synchronized(queue) {
                     val now = System.currentTimeMillis()
                     for ((at, b) in queue) if (now - at < 10_000) m.publish(t("cmd"), b)
@@ -109,6 +111,7 @@ object Hub {
                 found = o.optString("q") to (parseApps(o.optJSONArray("apps")?.toString() ?: "[]") ?: emptyList())
                 foundFailed = o.optBoolean("err"); changed()
             } catch (e: Exception) { } }
+            t("push") -> s.open(data)?.let { b -> try { pushToken = JSONObject(String(b)).optString("token").ifEmpty { null }; save("push", b) } catch (e: Exception) { } }
             t("tvset") -> s.open(data)?.let { b -> try { tvSet = JSONObject(String(b)); changed() } catch (e: Exception) { } }
             t("inst") -> s.open(data)?.let { b -> try {
                 val o = JSONObject(String(b)); installs[o.optString("id")] = o.optString("st"); changed()
@@ -169,6 +172,7 @@ object Hub {
         fun read(n: String) = try { File(d, "$n.bin").takeIf { it.exists() }?.readBytes()?.let { s.open(it) } } catch (e: Exception) { null }
         read("apps")?.let { parseApps(String(it)) }?.let { apps = it }
         read("art")?.let { parseArt(it) }?.let { art = it }
+        read("push")?.let { try { pushToken = JSONObject(String(it)).optString("token").ifEmpty { null } } catch (e: Exception) { } }
         // The last state is only a starting point: what is "on TV" now comes from the TV.
         read("state")?.let { parseState(String(it)) }?.let { state = it.copy(app = null, media = null, kbd = false) }
     }
