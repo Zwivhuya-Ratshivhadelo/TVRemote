@@ -52,5 +52,9 @@ android {
     }
 }
 
-// No libraries: the app uses only built-in Android APIs, so it needs nothing from the internet at run time
-// except the weather and the pictures of what you last watched.
+// Google's push messages: the line the phone uses to switch the TV on while it's off.
+dependencies {
+    implementation("com.google.firebase:firebase-messaging:24.0.3")
+}
+
+// One library: Google push messages (see the dependencies below). Otherwise only built-in Android APIs.

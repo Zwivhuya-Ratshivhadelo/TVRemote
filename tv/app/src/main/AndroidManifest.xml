@@ -118,6 +118,15 @@
 
         <!-- Screensaver: a dark screen with a slowly moving clock. No photos, no ads. -->
         <!-- Lets the phone remote show what is playing -->
+        <!-- "Switch on" from the phone, by Google push, while the TV is off. -->
+        <service
+            android:name=".PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".MediaWatch"
             android:exported="true"

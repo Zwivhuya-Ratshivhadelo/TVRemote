@@ -86,6 +86,10 @@ class HomeKeyService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /** "Wake" from the phone by Google push (works while the TV is off in Optimized mode). */
+    fun wakeFromPhone() { link?.wakeNow() ?: RemoteLink.wakeScreen(this) }
+    fun pushToken(token: String) { link?.pushToken(token) }
+
     /** Our home screen came up: nothing is open on the TV any more. */
     fun homeShowing() { link?.onWindow(packageName) }
     /** The app at the front of the home screen's carousel. */

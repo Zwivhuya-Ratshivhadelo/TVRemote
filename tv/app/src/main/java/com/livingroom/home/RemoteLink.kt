@@ -234,6 +234,14 @@ class RemoteLink(private val svc: HomeKeyService) {
     }
 
     @Suppress("DEPRECATION")
+    fun wakeNow() { diag("wake by push"); wake() }
+
+    /** Tells the phone where to send Google push messages for this TV. */
+    fun pushToken(token: String) {
+        val s = seal ?: return
+        worker.execute { mqtt?.publish(t("push"), s.seal(org.json.JSONObject().put("token", token).toString().toByteArray()), retain = true) }
+    }
+
     private fun wake() {
         if (power.isInteractive) { publishState(); return }
         diag("wake asked")
@@ -252,6 +260,7 @@ class RemoteLink(private val svc: HomeKeyService) {
 
     fun start() {
         val s = seal ?: return
+        Push.start(svc) { token -> pushToken(token) }
         plugs = PlugRunner(svc, s) { topic, bytes -> worker.execute { mqtt?.publish(t(topic), s.seal(bytes), retain = true) } }
         main.postDelayed(plugTick, 2 * 60_000L)
         mqtt = Mqtt("lrh-tv-" + java.util.UUID.randomUUID().toString().take(8),
@@ -767,6 +776,15 @@ class RemoteLink(private val svc: HomeKeyService) {
         private val IGNORE = setOf("com.android.systemui", "com.google.android.tvrecommendations", "com.google.android.katniss",
             "com.android.inputmethod.latin", "com.google.android.inputmethod.latin", "com.google.android.leanback.ime",
             "org.liskovsoft.androidtv.rukeyboard", "com.google.android.tungsten.setupwraith")
+
+        /** Switches the screen on (used when the link isn't running yet). */
+        @Suppress("DEPRECATION")
+        fun wakeScreen(ctx: Context) {
+            try {
+                (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .newWakeLock(PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "lrh:pushwake").acquire(5000)
+            } catch (e: Exception) { }
+        }
 
         fun md5(s: String): String = MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
