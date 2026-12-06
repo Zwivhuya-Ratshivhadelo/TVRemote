@@ -1,5 +1,5 @@
 """Reads what the TV last told the phone (from the relay), unlocks it with LINK_KEY and prints a summary.
-Only for checking from GitHub that the TV is up to date; nothing is sent to the TV."""
+Only for checking from GitHub that the TV is up to date; nothing is sent to the TV unless the commit says "send ..."."""
 import hashlib, json, os, ssl, sys, time
 import paho.mqtt.client as mqtt
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -17,7 +17,18 @@ c.tls_set(cert_reqs=ssl.CERT_REQUIRED)
 c.on_message = on_message
 c.on_connect = lambda c, u, f, rc, p=None: c.subscribe(base + "/#")
 c.connect("broker.hivemq.com", 8883, 30)
-c.loop_start(); time.sleep(10); c.loop_stop()
+c.loop_start(); time.sleep(3)
+# "send <command> [json args]" in the commit message: sends one command to the TV first (e.g. send update_check).
+cmd = os.environ.get("CMD", "").strip().splitlines()[0] if os.environ.get("CMD") else ""
+if cmd.startswith("send "):
+    import uuid
+    parts = cmd[5:].split(" ", 1)
+    o = {"c": parts[0], "t": int(time.time() * 1000), "n": str(uuid.uuid4())}
+    if len(parts) > 1: o.update(json.loads(parts[1]))
+    iv = os.urandom(12)
+    c.publish(base + "/cmd", iv + AESGCM(key).encrypt(iv, json.dumps(o).encode(), None))
+    time.sleep(12)
+time.sleep(7); c.loop_stop()
 
 out = {"topics": sorted(got)}
 def opened(b):

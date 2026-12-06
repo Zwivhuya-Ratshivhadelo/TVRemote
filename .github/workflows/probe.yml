@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - env:
           LINK_KEY: ${{ secrets.LINK_KEY }}
+          CMD: ${{ github.event.head_commit.message }}
         run: |
           python3 -m pip install --quiet paho-mqtt cryptography
           mkdir -p out; python3 tools/probe.py > out/probe.json 2>&1 || true; [ -f snap.jpg ] && mv snap.jpg out/ || true
