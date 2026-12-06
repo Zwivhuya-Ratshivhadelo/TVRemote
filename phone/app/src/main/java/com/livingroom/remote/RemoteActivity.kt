@@ -557,9 +557,13 @@ class RemoteActivity : Activity(), SensorEventListener {
 
     /** Asleep (went off by itself): the slumbering eyes. Switched off, or gone from the relay (not just connecting): "TV is off". */
     private fun sleepOrOff() {
+        // Until the TV answers, show what it was last time (off, asleep or on), so opening the remote is instant.
+        val st = Hub.state
         val live = Hub.tvOnline && Hub.stateLive
-        fade(sleep, live && Hub.state?.asleep == true)
-        if (live && Hub.state?.off == true) { main.removeCallbacks(offCheck); fade(off, true) }
+        val asleep = if (Hub.stateLive) live && st?.asleep == true else st?.asleep == true
+        val wasOff = if (Hub.stateLive) live && st?.off == true else st?.off == true
+        fade(sleep, asleep)
+        if (wasOff) { main.removeCallbacks(offCheck); fade(off, true) }
         else if (Hub.linked && !Hub.tvOnline) { if (off.visibility != View.VISIBLE) { main.removeCallbacks(offCheck); main.postDelayed(offCheck, 1500) } }
         else { main.removeCallbacks(offCheck); fade(off, false) }
     }
