@@ -147,6 +147,7 @@ class TvSettings(private val svc: HomeKeyService, private val send: (String) -> 
 
     /** Devices nearby that aren't paired yet (address → name), found while the phone's Bluetooth page is open. */
     private val nearby = LinkedHashMap<String, String>()
+    private val nearbyKind = HashMap<String, String>()
     private var watchingFound = false
     private val found = object : android.content.BroadcastReceiver() {
         @Suppress("MissingPermission", "DEPRECATION")
@@ -155,7 +156,8 @@ class TvSettings(private val svc: HomeKeyService, private val send: (String) -> 
                 BluetoothDevice.ACTION_FOUND -> {
                     val d = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
                     val name = try { d.name } catch (e: Exception) { null } ?: return
-                    if (d.bondState != BluetoothDevice.BOND_BONDED && nearby.put(d.address, name) == null) { main.removeCallbacks(soon); main.postDelayed(soon, 600) }
+                    if (d.bondState != BluetoothDevice.BOND_BONDED && nearby.put(d.address, name) == null) {
+                        nearbyKind[d.address] = kind(d); main.removeCallbacks(soon); main.postDelayed(soon, 600) }
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> { watchProfiles(); main.postDelayed({ publish() }, 1500) }
             }
@@ -230,18 +232,24 @@ class TvSettings(private val svc: HomeKeyService, private val send: (String) -> 
         o.put("devices", devs)
         val bonded = (a.bondedDevices ?: emptySet()).map { it.address }.toSet()
         val near = JSONArray()
-        for ((addr, name) in nearby) if (addr !in bonded) near.put(JSONObject().put("name", name).put("addr", addr))
+        for ((addr, name) in nearby) if (addr !in bonded) near.put(JSONObject().put("name", name).put("addr", addr).put("kind", nearbyKind[addr] ?: ""))
         o.put("nearby", near)
         return o
     }
 
     @Suppress("MissingPermission")
-    private fun kind(d: BluetoothDevice): String = when (d.bluetoothClass?.majorDeviceClass) {
-        BluetoothClass.Device.Major.AUDIO_VIDEO -> if (d.bluetoothClass?.deviceClass == BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET ||
-            d.bluetoothClass?.deviceClass == BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES) "Headphones" else "Speaker"
-        BluetoothClass.Device.Major.PERIPHERAL -> "Remote"
-        BluetoothClass.Device.Major.PHONE -> "Phone"
-        else -> ""
+    private fun kind(d: BluetoothDevice): String {
+        val c = try { d.bluetoothClass } catch (e: Exception) { null } ?: return ""
+        return when (c.majorDeviceClass) {
+            BluetoothClass.Device.Major.AUDIO_VIDEO -> when (c.deviceClass) {
+                BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET, BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES -> "Headphones"
+                BluetoothClass.Device.AUDIO_VIDEO_VIDEO_DISPLAY_AND_LOUDSPEAKER, BluetoothClass.Device.AUDIO_VIDEO_VIDEO_MONITOR -> "TV"
+                else -> "Speaker"
+            }
+            BluetoothClass.Device.Major.PERIPHERAL -> if (c.deviceClass and 0x40 != 0) "Keyboard" else "Remote"
+            BluetoothClass.Device.Major.PHONE -> "Phone"
+            else -> ""
+        }
     }
 
     @Suppress("MissingPermission", "DEPRECATION")
