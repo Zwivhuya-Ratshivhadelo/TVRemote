@@ -555,7 +555,7 @@ class RemoteActivity : Activity(), SensorEventListener {
 
     /** Asleep: the slumbering eyes. Off (gone from the relay for a moment, not just connecting): "TV is off". */
     private fun sleepOrOff() {
-        fade(sleep, Hub.tvOnline && Hub.state?.asleep == true)
+        fade(sleep, Hub.tvOnline && Hub.stateLive && Hub.state?.asleep == true)
         if (Hub.linked && !Hub.tvOnline) { if (off.visibility != View.VISIBLE) { main.removeCallbacks(offCheck); main.postDelayed(offCheck, 1500) } }
         else { main.removeCallbacks(offCheck); fade(off, false) }
     }

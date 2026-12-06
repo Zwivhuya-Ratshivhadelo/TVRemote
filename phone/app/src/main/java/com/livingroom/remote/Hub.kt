@@ -30,6 +30,8 @@ object Hub {
 
     @Volatile var linked = false; private set
     @Volatile var tvOnline = false; private set
+    /** The state came from the TV on this link (not the copy saved from last time). */
+    @Volatile var stateLive = false; private set
     var state: TvState? = null; private set
     var apps: List<TvApp> = emptyList(); private set
     var art: Pair<String, Bitmap>? = null; private set
@@ -71,7 +73,7 @@ object Hub {
                 }
             },
             onMessage = { topic, data -> onMessage(s, topic, data) },
-            onLink = { up -> linked = up; changed() })
+            onLink = { up -> linked = up; if (!up) stateLive = false; changed() })
         mqtt?.start()
     }
 
@@ -99,7 +101,7 @@ object Hub {
     private fun onMessage(s: Seal, topic: String, data: ByteArray) {
         when (topic) {
             t("on") -> { tvOnline = String(data) == "1"; changed() }
-            t("state") -> s.open(data)?.let { parseState(String(it))?.let { st -> state = st; tvOnline = true; changed(); save("state", it) } }
+            t("state") -> s.open(data)?.let { parseState(String(it))?.let { st -> state = st; stateLive = true; changed(); save("state", it) } }
             t("apps") -> s.open(data)?.let { parseApps(String(it))?.let { a -> apps = a; changed(); save("apps", it) } }
             t("art") -> s.open(data)?.let { parseArt(it)?.let { a -> art = a; changed(); save("art", it) } }
             t("found") -> s.open(data)?.let { b -> try {
