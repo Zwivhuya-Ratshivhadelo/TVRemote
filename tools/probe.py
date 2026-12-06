@@ -35,7 +35,7 @@ def opened(b):
     try: return AESGCM(key).decrypt(b[:12], b[12:], None)
     except Exception: return None
 if "on" in got: out["online"] = got["on"].decode(errors="replace")
-for t in ("state", "tvset", "found", "inst", "diag"):
+for t in ("state", "tvset", "found", "inst", "diag", "plugout", "plugsay"):
     if t in got:
         p = opened(got[t]); out[t] = json.loads(p) if p else "could not unlock"
 if "apps" in got:

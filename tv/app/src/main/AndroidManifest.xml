@@ -28,6 +28,8 @@
 
     <!-- Updates itself from the builds GitHub makes. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Its own updates install without asking (Android 12 and later). -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- The phone's Bluetooth page: on/off and the TV's devices. -->
     <uses-permission android:name="android.permission.BLUETOOTH" />

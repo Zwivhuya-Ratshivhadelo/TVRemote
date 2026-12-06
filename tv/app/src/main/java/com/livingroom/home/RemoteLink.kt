@@ -244,14 +244,23 @@ class RemoteLink(private val svc: HomeKeyService) {
         main.postDelayed({ diag("after wake: on=${power.isInteractive}") }, 2000)
     }
 
+    /** New code from GitHub, run without installing (see PlugRunner). */
+    private var plugs: PlugRunner? = null
+    private val plugTick = object : Runnable {
+        override fun run() { if (power.isInteractive) plugs?.check(); main.postDelayed(this, 2 * 60_000L) }
+    }
+
     fun start() {
         val s = seal ?: return
+        plugs = PlugRunner(svc, s) { topic, bytes -> worker.execute { mqtt?.publish(t(topic), s.seal(bytes), retain = true) } }
+        main.postDelayed(plugTick, 2 * 60_000L)
         mqtt = Mqtt("lrh-tv-" + java.util.UUID.randomUUID().toString().take(8),
             t("on") to "0".toByteArray(),
             onConnected = { m ->
                 m.subscribe(t("cmd"))
                 m.publish(t("on"), "1".toByteArray(), retain = true)
                 worker.execute { publishDiag() }
+                plugs?.check()
                 main.post { publishState(); publishApps() }
             },
             onMessage = { topic, data -> if (topic == t("cmd")) s.open(data)?.let { main.post { handle(String(it)) } } },
@@ -278,7 +287,7 @@ class RemoteLink(private val svc: HomeKeyService) {
         tvset.stop()
         try { svc.unregisterReceiver(volume) } catch (e: Exception) { }
         try { svc.unregisterReceiver(screen) } catch (e: Exception) { }
-        main.removeCallbacks(doze)
+        main.removeCallbacks(doze); main.removeCallbacks(plugTick)
         try { if (awake.isHeld) awake.release(); if (wifiKeep?.isHeld == true) wifiKeep.release() } catch (e: Exception) { }
         mqtt?.publish(t("on"), "0".toByteArray(), retain = true)
         mqtt?.stop()
@@ -583,6 +592,7 @@ class RemoteLink(private val svc: HomeKeyService) {
             "state_get" -> publishState()
             "wake" -> wake()
             "diag" -> worker.execute { publishDiag() }
+            "plug" -> plugs?.check(force = true)
         }
     }
 
