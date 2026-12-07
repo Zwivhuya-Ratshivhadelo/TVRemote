@@ -76,12 +76,8 @@ class RemoteLink(private val svc: HomeKeyService) {
             diag(i.action?.substringAfterLast('.') ?: "?")
             if (i.action == Intent.ACTION_SCREEN_OFF) {
                 main.removeCallbacks(tick); main.postDelayed(tick, 10_000)
-                main.removeCallbacks(doze)
-                // Asleep: it went off by itself, after nobody touched it for the TV's sleep time.
-                // Off: a power button (the TV's remote, or the phone's), or anything else.
-                val now = SystemClock.elapsedRealtime()
-                val to = sleepAfter(includeScreen = true)
-                switchedOff = now - HomeKeyService.lastPower < 5000 || to <= 0 || now - HomeKeyService.lastInput < to - 90_000
+                // A dark screen is off, however it got there.
+                dreaming = false
                 try { awake.acquire() } catch (e: Exception) { }
                 try { wifiKeep?.acquire() } catch (e: Exception) { }
             } else {
@@ -94,7 +90,15 @@ class RemoteLink(private val svc: HomeKeyService) {
         }
     }
 
-    @Volatile private var switchedOff = true
+    /** The screensaver is showing: the TV is asleep. */
+    @Volatile private var dreaming = false
+    private val dream = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            dreaming = i.action == Intent.ACTION_DREAMING_STARTED
+            diag(if (dreaming) "asleep (screensaver)" else "screensaver ended")
+            publishState()
+        }
+    }
 
     // ------------------------------------------------------------------------------- what happens while off
 
@@ -228,6 +232,7 @@ class RemoteLink(private val svc: HomeKeyService) {
 
     fun onInput() {
         main.removeCallbacks(doze)
+        return   // Sleep is the screensaver now; nothing to predict.
         val to = sleepAfter(includeScreen = false)
         if (to <= 0 || !power.isInteractive) return
         main.postDelayed(doze, maxOf(1000L, HomeKeyService.lastInput + to - 10_000 - SystemClock.elapsedRealtime()))
@@ -243,7 +248,11 @@ class RemoteLink(private val svc: HomeKeyService) {
     }
 
     private fun wake() {
-        if (power.isInteractive) { publishState(); return }
+        if (power.isInteractive) {
+            // Asleep: end the screensaver (ours ends itself; any other one ends on a key press).
+            if (dreaming) { diag("wake from screensaver"); ClockDream.current?.wakeUp() ?: svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
+            publishState(); return
+        }
         diag("wake asked")
         try {
             power.newWakeLock(PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "lrh:wake")
@@ -281,6 +290,8 @@ class RemoteLink(private val svc: HomeKeyService) {
         try {
             svc.registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) })
             svc.registerReceiver(wifiWatch, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION))
+            svc.registerReceiver(dream, IntentFilter(Intent.ACTION_DREAMING_STARTED).apply { addAction(Intent.ACTION_DREAMING_STOPPED) })
+            dreaming = ClockDream.current != null
             (svc.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).registerDefaultNetworkCallback(netWatch)
             diag("started")
             if (!power.isInteractive) { awake.acquire(); wifiKeep?.acquire() }
@@ -296,6 +307,7 @@ class RemoteLink(private val svc: HomeKeyService) {
         tvset.stop()
         try { svc.unregisterReceiver(volume) } catch (e: Exception) { }
         try { svc.unregisterReceiver(screen) } catch (e: Exception) { }
+        try { svc.unregisterReceiver(dream) } catch (e: Exception) { }
         main.removeCallbacks(doze); main.removeCallbacks(plugTick)
         try { if (awake.isHeld) awake.release(); if (wifiKeep?.isHeld == true) wifiKeep.release() } catch (e: Exception) { }
         mqtt?.publish(t("on"), "0".toByteArray(), retain = true)
@@ -444,7 +456,8 @@ class RemoteLink(private val svc: HomeKeyService) {
         o.put("v", Updater.versionOf(svc)).put("upd", Updater.last).put("dpad", HomeKeyService.lastDpad)
         if (kbd) o.put("kbd", JSONObject().put("on", true).put("text", kbdText))
         o.put("kbdSeen", kbdSeen)
-        if (!power.isInteractive) o.put(if (switchedOff) "off" else "asleep", true)
+        // Three states: off (dark screen), asleep (the screensaver is showing), on.
+        if (!power.isInteractive) o.put("off", true) else if (dreaming) o.put("asleep", true)
         scr?.let { o.put("scr", it) }
         if (sel.isNotEmpty()) o.put("sel", sel)
         app?.let { a ->
