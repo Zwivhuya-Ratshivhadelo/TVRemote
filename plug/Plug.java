@@ -121,6 +121,20 @@ public class Plug {
         Thread keep = new Thread(() -> { synchronized (HOLD) { try { HOLD.wait(); } catch (InterruptedException e) { } } }, "plug-keep");
         keep.setDaemon(true); keep.start();
         JSONObject n = netflix(ctx);
-        return "switch-on helper ready; netflix: " + (n == null ? "none shared" : n.toString());
+        // What the screen is doing right now (a screensaver counts as on to Android).
+        String scr = "";
+        try {
+            android.view.accessibility.AccessibilityNodeInfo r = s.getRootInActiveWindow();
+            scr += "window=" + (r == null ? "none" : r.getPackageName());
+            StringBuilder w = new StringBuilder();
+            for (android.view.accessibility.AccessibilityWindowInfo wi : s.getWindows()) { CharSequence t = wi.getTitle(); w.append(wi.getType()).append(':').append(t).append(' '); }
+            scr += " windows=" + w;
+            Object dm = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "dreams");
+            Object idm = Class.forName("android.service.dreams.IDreamManager$Stub").getMethod("asInterface", android.os.IBinder.class).invoke(null, dm);
+            scr += " dreaming=" + idm.getClass().getMethod("isDreaming").invoke(idm);
+        } catch (Throwable t) { scr += " err=" + t; }
+        android.view.Display d = ((android.hardware.display.DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE)).getDisplay(0);
+        scr += " display=" + d.getState() + " interactive=" + on(ctx);
+        return "switch-on helper ready; screen: " + scr + "; netflix: " + (n == null ? "none shared" : n.toString());
     }
 }
