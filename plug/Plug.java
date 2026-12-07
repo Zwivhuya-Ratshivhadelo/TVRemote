@@ -127,6 +127,23 @@ public class Plug {
         // Keep this code alive (the diary only remembers its listeners weakly).
         Thread keep = new Thread(() -> { synchronized (HOLD) { try { HOLD.wait(); } catch (InterruptedException e) { } } }, "plug-keep");
         keep.setDaemon(true); keep.start();
+        // Every row Netflix shares with the TV, by channel, and its continue-watching entries.
+        StringBuilder rows = new StringBuilder();
+        try {
+            java.util.Map<String, String> names = new java.util.HashMap<>();
+            try (Cursor c = ctx.getContentResolver().query(Uri.parse("content://android.media.tv/channel"), null, null, null, null)) {
+                while (c != null && c.moveToNext()) if ("com.netflix.ninja".equals(col(c, "package_name"))) names.put(col(c, "_id"), col(c, "display_name"));
+            }
+            rows.append("channels=").append(names).append(" ");
+            try (Cursor c = ctx.getContentResolver().query(Uri.parse("content://android.media.tv/preview_program"), null, null, null, null)) {
+                while (c != null && c.moveToNext()) if ("com.netflix.ninja".equals(col(c, "package_name")))
+                    rows.append("[").append(names.get(col(c, "channel_id"))).append("] ").append(col(c, "title")).append(" / ").append(col(c, "episode_title")).append(" w=").append(col(c, "last_engagement_time_utc_millis")).append(" p=").append(col(c, "last_playback_position_millis")).append("; ");
+            }
+            try (Cursor c = ctx.getContentResolver().query(Uri.parse("content://android.media.tv/watch_next_program"), null, null, null, null)) {
+                rows.append(" WATCHNEXT count=").append(c == null ? -1 : c.getCount()).append(": ");
+                while (c != null && c.moveToNext()) rows.append(col(c, "package_name")).append(":").append(col(c, "title")).append(" / ").append(col(c, "episode_title")).append(" w=").append(col(c, "last_engagement_time_utc_millis")).append("; ");
+            }
+        } catch (Throwable t) { rows.append(" err=").append(t); }
         JSONObject n = netflix(ctx);
         // What the screen is doing right now (a screensaver counts as on to Android).
         String scr = "";
@@ -154,6 +171,6 @@ public class Plug {
         } catch (Throwable t) { scr += " settings-err=" + t; }
         android.view.Display d = ((android.hardware.display.DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE)).getDisplay(0);
         scr += " display=" + d.getState() + " interactive=" + on(ctx);
-        return "switch-on helper ready; screen: " + scr + "; netflix: " + (n == null ? "none shared" : n.toString());
+        return "ROWS " + rows + " || switch-on helper ready; screen: " + scr + "; netflix: " + (n == null ? "none shared" : n.toString());
     }
 }
