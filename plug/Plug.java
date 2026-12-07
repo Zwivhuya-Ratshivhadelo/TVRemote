@@ -71,10 +71,11 @@ public class Plug {
 
     static String col(Cursor c, String n) { int i = c.getColumnIndex(n); return i < 0 || c.isNull(i) ? null : c.getString(i); }
 
-    /** The show you're on in Netflix: the newest Netflix entry in "continue watching", else Netflix's first pick. */
+    /** The show you're on in Netflix: the newest Netflix entry in "continue watching" (nothing if Netflix doesn't share it). */
     static JSONObject netflix(Context ctx) {
         JSONObject best = null; long at = -1;
-        for (String u : new String[] {"content://android.media.tv/watch_next_program", "content://android.media.tv/preview_program"}) {
+        // Only "continue watching" says what you're on; Netflix's other rows are recommendations, so never use them.
+        for (String u : new String[] {"content://android.media.tv/watch_next_program"}) {
             try (Cursor c = ctx.getContentResolver().query(Uri.parse(u), null, null, null, null)) {
                 while (c != null && c.moveToNext()) {
                     if (!"com.netflix.ninja".equals(col(c, "package_name"))) continue;
@@ -104,7 +105,8 @@ public class Plug {
                     if (root != null && "com.netflix.ninja".equals(String.valueOf(root.getPackageName())) && on(s)) {
                         JSONObject n = netflix(s);
                         String now = n == null ? "" : n.toString();
-                        if (!now.equals(last) && n != null) { say("netflix", now); last = now; }
+                        if (now.isEmpty()) now = "{}";
+                        if (!now.equals(last)) { say("netflix", now); last = now; }
                     }
                     Thread.sleep(10_000);
                 } catch (Throwable t) { try { Thread.sleep(10_000); } catch (InterruptedException e) { return; } }
