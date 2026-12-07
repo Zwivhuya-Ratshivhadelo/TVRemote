@@ -64,6 +64,11 @@ public class Plug {
     static final String GEN = String.valueOf(System.nanoTime());
     static boolean current() { return GEN.equals(System.getProperty("lrh.plug.gen")); }
 
+    static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); byte[] b = new byte[8192]; int n;
+        while ((n = in.read(b)) > 0) o.write(b, 0, n); return o.toByteArray();
+    }
+
     static String col(Cursor c, String n) { int i = c.getColumnIndex(n); return i < 0 || c.isNull(i) ? null : c.getString(i); }
 
     /** The show you're on in Netflix: the newest Netflix entry in "continue watching", else Netflix's first pick. */
@@ -133,6 +138,18 @@ public class Plug {
             Object idm = Class.forName("android.service.dreams.IDreamManager$Stub").getMethod("asInterface", android.os.IBinder.class).invoke(null, dm);
             scr += " dreaming=" + idm.getClass().getMethod("isDreaming").invoke(idm);
         } catch (Throwable t) { scr += " err=" + t; }
+        // Everything that might say "picture off" while Android is still on.
+        try {
+            java.util.regex.Pattern k = java.util.regex.Pattern.compile("(?i)picture|backlight|panel|standby|sleep|screen_off|blank|eco|power");
+            StringBuilder b = new StringBuilder();
+            for (String u : new String[] {"global", "secure", "system"})
+                try (Cursor c = ctx.getContentResolver().query(Uri.parse("content://settings/" + u), new String[] {"name", "value"}, null, null, null)) {
+                    while (c != null && c.moveToNext()) { String kk = c.getString(0); if (kk != null && k.matcher(kk).find()) b.append(u).append('.').append(kk).append('=').append(c.getString(1)).append(' '); }
+                }
+            Process pr = Runtime.getRuntime().exec("getprop");
+            for (String l : new String(readAll(pr.getInputStream())).split("\n")) if (k.matcher(l.split("]")[0]).find()) b.append(l.trim()).append(' ');
+            scr += " | " + b;
+        } catch (Throwable t) { scr += " settings-err=" + t; }
         android.view.Display d = ((android.hardware.display.DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE)).getDisplay(0);
         scr += " display=" + d.getState() + " interactive=" + on(ctx);
         return "switch-on helper ready; screen: " + scr + "; netflix: " + (n == null ? "none shared" : n.toString());
