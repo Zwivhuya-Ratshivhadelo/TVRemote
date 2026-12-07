@@ -108,8 +108,8 @@ public class Plug {
                         if (now.isEmpty()) now = "{}";
                         if (!now.equals(last)) { say("netflix", now); last = now; }
                     }
-                    Thread.sleep(10_000);
-                } catch (Throwable t) { try { Thread.sleep(10_000); } catch (InterruptedException e) { return; } }
+                    Thread.sleep(1_000);
+                } catch (Throwable t) { try { Thread.sleep(1_000); } catch (InterruptedException e) { return; } }
             }
         }, "plug-netflix");
         nf.setDaemon(true); nf.start();
