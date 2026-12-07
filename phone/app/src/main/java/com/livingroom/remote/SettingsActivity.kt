@@ -161,7 +161,7 @@ class SettingsActivity : Activity() {
         row(g, R.drawable.ic_dev_tv, "TV", "tv", tvV) { Hub.send("update_now") }
         // Check for updates: asks GitHub again right now, and the TV for its version.
         val chk = android.widget.FrameLayout(this)
-        if (checking) chk.addView(dots(), android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        if (checking) chk.addView(dots(), android.widget.FrameLayout.LayoutParams(s.px(44), s.px(20), Gravity.CENTER))
         else chk.addView(text(s, 17f).apply { text = "Check for updates"; setTextColor(BLUE); gravity = Gravity.CENTER }, android.widget.FrameLayout.LayoutParams(-1, -1))
         chk.setOnClickListener { tap(it); if (checking) return@setOnClickListener
             checking = true; Hub.send("state_get"); Hub.send("update_check"); lookUp(); fill()
@@ -224,7 +224,8 @@ class SettingsActivity : Activity() {
         col.addView(text(s, 18f).apply { text = title; gravity = Gravity.START }, LinearLayout.LayoutParams(-1, -2))
         if (sub != null) col.addView(text(s, 13f).apply { text = sub; gravity = Gravity.START; setTextColor(if (subBlue) BLUE else Color.rgb(0x9a, 0x9a, 0x9f)) }, LinearLayout.LayoutParams(-1, -2))
         r.addView(col, FrameLayout.LayoutParams(-1, -1).apply { leftMargin = s.px(66); rightMargin = s.px(70) })
-        if (right != null) r.addView(right, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = s.px(22) })
+        if (right != null) r.addView(right, (if (right is Loader) FrameLayout.LayoutParams(s.px(44), s.px(20), Gravity.END or Gravity.CENTER_VERTICAL)
+            else FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL)).apply { rightMargin = s.px(22) })
         r.setOnClickListener { tap(it); onTap() }
         g.addView(r, LinearLayout.LayoutParams(-1, s.px(if (sub != null) 70 else 62)))
     }

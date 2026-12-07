@@ -111,8 +111,16 @@ class Updater(private val ctx: Context, private val which: String) {
 
     fun stop() { try { ctx.unregisterReceiver(result) } catch (e: Exception) { } }
 
+    /** The newest dist commit: GitHub's API is fresh within a minute, while plain file links can lag 5 minutes. */
+    private fun head(): String = try {
+        val c = URL("https://api.github.com/repos/Zwivhuya-Ratshivhadelo/TVRemote/commits/dist").openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 10_000
+        try { JSONObject(c.inputStream.use { String(it.readBytes()) }).optString("sha").ifEmpty { "dist" } } finally { c.disconnect() }
+    } catch (e: Exception) { "dist" }
+
     private fun get(name: String): ByteArray {
-        val c = URL(BASE + name).openConnection() as HttpURLConnection
+        val at = if (name.startsWith("version.json")) head().also { lastHead = it } else lastHead
+        val c = URL("https://raw.githubusercontent.com/Zwivhuya-Ratshivhadelo/TVRemote/$at/$name").openConnection() as HttpURLConnection
         c.connectTimeout = 10_000; c.readTimeout = 60_000
         try {
             if (c.responseCode != 200) throw java.io.IOException("HTTP " + c.responseCode)
@@ -126,6 +134,7 @@ class Updater(private val ctx: Context, private val which: String) {
         private const val ACTION = "com.livingroom.remote.UPDATE_RESULT"
         /** True while Android's install screen for our own update may be showing. */
         @Volatile var pending = false
+        @Volatile private var lastHead = "dist"
         /** How the last update went, in a few words. */
         @Volatile var last = ""
         fun versionOf(c: Context): Long = try {
