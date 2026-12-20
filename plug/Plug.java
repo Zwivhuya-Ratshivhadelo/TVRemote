@@ -94,9 +94,30 @@ public class Plug {
         return best;
     }
 
+    /** Ending the screensaver by itself makes Android think nobody is there and switch the TV off; a key press doesn't.
+     *  So while it shows, the app's "wake" uses a key press (it does when it can't see the screensaver's handle). */
+    static void forgetDream(ClassLoader cl) {
+        try {
+            Class<?> d = cl.loadClass("com.livingroom.home.ClockDream");
+            Object comp = d.getField("Companion").get(null);
+            comp.getClass().getMethod("setCurrent", d).invoke(comp, (Object) null);
+        } catch (Throwable t) { say("dream-err", String.valueOf(t)); }
+    }
+
     public static String run(Context ctx, String arg) throws Exception {
         final AccessibilityService s = (AccessibilityService) ctx;
         System.setProperty("lrh.plug.gen", GEN);
+        final ClassLoader appCl = ctx.getClassLoader();
+        final Handler mh = new Handler(Looper.getMainLooper());
+        android.content.BroadcastReceiver dreamRx = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, android.content.Intent i) {
+                if (!current()) { try { s.unregisterReceiver(this); } catch (Throwable t) { } return; }
+                mh.postDelayed(() -> forgetDream(appCl), 300);
+                mh.postDelayed(() -> forgetDream(appCl), 1500);
+            }
+        };
+        s.registerReceiver(dreamRx, new android.content.IntentFilter(android.content.Intent.ACTION_DREAMING_STARTED));
+        forgetDream(appCl);
         Thread nf = new Thread(() -> {
             String last = "";
             while (current()) {

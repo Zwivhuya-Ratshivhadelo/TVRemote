@@ -82,21 +82,35 @@ class DPad(ctx: Context, private val s: Scale) : View(ctx) {
         return when { deg >= 315 || deg < 45 -> "right"; deg < 135 -> "down"; deg < 225 -> "left"; else -> "up" }
     }
 
+    /** Holding an arrow keeps pressing it, like the TV's own remote (skipping through a film). */
+    private var held = false
+    private val repeat = object : Runnable {
+        override fun run() {
+            val p = pressed ?: return
+            held = true
+            onKey(p)
+            postDelayed(this, 100)
+        }
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressed = which(e.x, e.y) ?: return false
+                held = false
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 animate().scaleX(0.97f).scaleY(0.97f).setDuration(60).start()
                 invalidate()
+                if (pressed != "ok") postDelayed(repeat, 400)
             }
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(repeat)
                 val p = pressed; pressed = null
                 animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                 invalidate()
-                if (p != null) onKey(p)
+                if (p != null && !held) onKey(p)
             }
-            MotionEvent.ACTION_CANCEL -> { pressed = null; animate().scaleX(1f).scaleY(1f).setDuration(120).start(); invalidate() }
+            MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); pressed = null; animate().scaleX(1f).scaleY(1f).setDuration(120).start(); invalidate() }
         }
         return true
     }
